@@ -5153,58 +5153,24 @@ internal fun ReaderScreen(
 
         val activeFocusState = focusReadingState
         if (activeFocusState != null) {
-            val importedFonts by context.container.userFonts.fonts.collectAsStateWithLifecycle()
-            val focusFontFamily = prefs.font.readingFamily(importedFonts)
-            val navigatorOverflow = navigator?.overflow?.collectAsStateWithLifecycle()?.value
-            val focusRtl = isFocusReadingRtl(
-                navigatorProgression = navigatorOverflow?.readingProgression,
-                publicationProgression = publication.metadata.readingProgression,
-            )
-            if (activeFocusState.sentence.isNotBlank()) {
-                FocusReadingOverlay(
-                    sentence = activeFocusState.sentence,
-                    theme = readingTheme,
-                    prefs = prefs,
-                    fontFamily = focusFontFamily,
-                    rtl = focusRtl,
-                    scrolling = effectiveScrolling,
-                    tapLayout = tapLayout,
-                    chromeVisible = focusHudVisible,
-                    onShowChrome = {
-                        onFocusReadingAction.pause()
-                        focusHudVisible = true
-                    },
-                    onHideChrome = { focusHudVisible = false },
-                    onPrevious = { onFocusReadingAction.step(false) },
-                    onNext = { onFocusReadingAction.step(true) },
-                )
-            }
-            FocusReadingHud(
-                visible = focusHudVisible,
-                state = activeFocusState,
-                chapterTitle = progress?.chapterTitle ?: activeFocusState.locator.title,
-                bookTitle = publication.metadata.title,
-                progressPercent = progress?.percent
-                    ?: activeFocusState.locator.locations.totalProgression?.let { (it * 100).toInt().coerceIn(0, 100) },
-                theme = readingTheme,
+            ReaderFocusModeOverlay(
+                activeFocusState = activeFocusState,
+                prefs = prefs,
+                navigator = navigator,
+                publication = publication,
+                progress = progress,
+                readingTheme = readingTheme,
+                effectiveScrolling = effectiveScrolling,
+                tapLayout = tapLayout,
+                focusHudVisible = focusHudVisible,
+                onFocusHudVisibleChanged = { focusHudVisible = it },
+                onFocusReadingAction = onFocusReadingAction,
                 onExitFocus = ::exitFocusReading,
                 onOpenTypography = {
                     onFocusReadingAction.pause()
                     advancedOpenedFromMore = false
                     sheet = ReaderSheet.TYPOGRAPHY
                 },
-                onAutoAdvanceChanged = { auto ->
-                    onFocusReadingAction.setAutoAdvance(auto)
-                },
-                onPlay = {
-                    focusHudVisible = false
-                    onFocusReadingAction.play()
-                },
-                onPause = onFocusReadingAction.pause,
-                onSlower = { onFocusReadingAction.stepWpm(-1) },
-                onFaster = { onFocusReadingAction.stepWpm(1) },
-                onPrevious = { onFocusReadingAction.step(false) },
-                onNext = { onFocusReadingAction.step(true) },
                 modifier = behindViewer,
             )
         }
@@ -5402,74 +5368,50 @@ internal fun ReaderScreen(
                 )
             }
             if (!showingEnd) {
-                // Above the scrubber, so a reader who stopped the page by
-                // raising the chrome finds play right there. The offers
-                // above hold the page still on their own, and two pills
-                // is a quiz, so the controls wait for them to be answered.
-                val autoScrollControlsUp = autoScrollControlsShown(
-                    armed = autoScrollArmed && effectiveScrolling,
-                    paused = autoScrollPaused,
+                ReaderAutoScrollAndScrubber(
+                    autoScrollArmed = autoScrollArmed,
+                    effectiveScrolling = effectiveScrolling,
+                    autoScrollPaused = autoScrollPaused,
                     chromeVisible = chromeVisible,
-                    linger = autoScrollControlsLinger,
+                    autoScrollControlsLinger = autoScrollControlsLinger,
                     blocked = jumpBack != null || catchUp != null,
+                    eInk = eInk,
+                    autoScrollSpeed = prefs.autoScrollSpeed,
+                    readingTheme = readingTheme,
+                    onPlay = {
+                        autoScrollPaused = false
+                        chromeVisible = false
+                        autoScrollControlsPoke += 1
+                    },
+                    onPause = {
+                        autoScrollPaused = true
+                        autoScrollControlsPoke += 1
+                        holdScrolledPlaceNow()
+                    },
+                    onSlower = {
+                        onPrefsAction.nudgeAutoScrollSpeed(-1)
+                        autoScrollControlsPoke += 1
+                    },
+                    onFaster = {
+                        onPrefsAction.nudgeAutoScrollSpeed(1)
+                        autoScrollControlsPoke += 1
+                    },
+                    onStop = {
+                        autoScrollArmed = false
+                        holdScrolledPlaceNow()
+                    },
+                    scrubberShown = scrubberShown,
+                    progress = progress,
+                    onProgressAction = onProgressAction,
+                    onSeekTarget = { target ->
+                        val jumpOrigin = navigatorNow?.currentLocator?.value
+                        onProgressAction.onJump()
+                        navigateLater(target, NavigatorPositionEvent.LOCAL_JUMP, recordJumpOrigin = jumpOrigin)
+                    },
+                    settlePlace = holdReaderScrolledPlace,
+                    onGoTo = { goToOpening = it },
+                    autoScrollModifier = Modifier.align(Alignment.CenterHorizontally),
                 )
-                AnimatedVisibility(
-                    visible = autoScrollControlsUp,
-                    enter = if (eInk) EnterTransition.None else fadeIn(tween(CHROME_ANIM_MS)),
-                    exit = if (eInk) ExitTransition.None else fadeOut(tween(CHROME_ANIM_MS)),
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                ) {
-                    AutoScrollControls(
-                        playing = !autoScrollPaused && !chromeVisible,
-                        speed = prefs.autoScrollSpeed,
-                        theme = readingTheme,
-                        onPlay = {
-                            autoScrollPaused = false
-                            chromeVisible = false
-                            autoScrollControlsPoke += 1
-                        },
-                        onPause = {
-                            autoScrollPaused = true
-                            autoScrollControlsPoke += 1
-                            holdScrolledPlaceNow()
-                        },
-                        onSlower = {
-                            onPrefsAction.nudgeAutoScrollSpeed(-1)
-                            autoScrollControlsPoke += 1
-                        },
-                        onFaster = {
-                            onPrefsAction.nudgeAutoScrollSpeed(1)
-                            autoScrollControlsPoke += 1
-                        },
-                        onStop = {
-                            autoScrollArmed = false
-                            holdScrolledPlaceNow()
-                        },
-                    )
-                }
-                if (scrubberShown) {
-                    ChromeEdgeFade(theme = readingTheme, solidAtTop = false)
-                    ReadingScrubber(
-                        progress = progress,
-                        theme = readingTheme,
-                        chapterTicks = remember(progress?.totalPositions) {
-                            onProgressAction.chapterTicks()
-                        },
-                        namedChapters = onProgressAction.namedChapters,
-                        titleAtPosition = onProgressAction.chapterTitleAtPosition,
-                        positionAtProgression = onProgressAction.positionAtProgression,
-                        onSeek = seek@{ position ->
-                            val target = onProgressAction.locatorAtPosition(position) ?: return@seek false
-                            val jumpOrigin = navigatorNow?.currentLocator?.value
-                            onProgressAction.onJump()
-                            navigateLater(target, NavigatorPositionEvent.LOCAL_JUMP, recordJumpOrigin = jumpOrigin)
-                            true
-                        },
-                        settlePlace = holdReaderScrolledPlace,
-                        positionNow = onProgressAction.positionNow,
-                        onGoTo = { goToOpening = it },
-                    )
-                }
             }
             // The panel's own paper covers the bar when the panel is
             // there; this is the same lift for the times it is not.
@@ -5531,104 +5473,50 @@ internal fun ReaderScreen(
         // that would have been the same.
         val footerReadsTheDevice = prefs.footerLeft.readsTheDevice ||
             prefs.footerRight.readsTheDevice
-        var footerTurn by remember { mutableIntStateOf(0) }
-        LaunchedEffect(navigator, footerDrawn, footerReadsTheDevice) {
-            if (!footerDrawn || !footerReadsTheDevice) return@LaunchedEffect
-            val pages = navigator ?: return@LaunchedEffect
-            pages.currentLocator
-                // The position and the progression are both optional,
-                // and a book that gives only one of them turns pages
-                // all the same, so the page is told apart by whatever
-                // it says about itself.
-                .map { at ->
-                    Triple(
-                        at.href.toString(),
-                        at.locations.position,
-                        at.locations.progression,
-                    )
-                }
-                .distinctUntilChanged()
-                .drop(1)
-                .collect { footerTurn += 1 }
-        }
-        // A note is about the tap that raised it, and it outlives its
-        // welcome the moment the footer it explains leaves the screen.
-        // Its five seconds are counted by a composable that goes with
-        // the footer, so a note interrupted by the chrome would keep
-        // its unfinished countdown and finish it whenever the page came
-        // back — an explanation of a tap made an hour ago. The settings
-        // are in the flag too: the picker and a setting arriving from
-        // another device can both empty the footer while a note is up.
-        //
-        // The note is in the key as well as the flag. A tap is answered
-        // by DataStore and names its figure once the write is through,
-        // so a reader who taps and then brings the chrome up can have a
-        // note arrive after the footer has gone; keyed on the flag
-        // alone it would sit there and be shown as new whenever the
-        // page came back.
+        val footerTurn = rememberFooterDeviceTurnCount(
+            navigator = navigator,
+            footerDrawn = footerDrawn,
+            footerReadsTheDevice = footerReadsTheDevice,
+        )
         LaunchedEffect(footerDrawn, footerNote) {
             if (!footerDrawn) footerNote = null
         }
-        if (footerDrawn) {
-            ReadingFooter(
-                progress = progress,
-                reflowable = reflowableText,
-                screens = sectionScreens,
-                bookScreens = bookScreens,
-                mode = prefs.footerMode,
-                left = prefs.footerLeft,
-                right = prefs.footerRight,
-                footerLocked = lockFooterOn,
-                turn = footerTurn,
-                theme = readingTheme,
-                onCycleMode = onProgressAction.cycleFooterMode,
-                onCycleField = onProgressAction.cycleFooterField,
-                onPickSlot = {
-                    // The sheet is the explanation now, and it covers
-                    // the note while it is open. A note left running
-                    // underneath would come back over a figure the
-                    // reader has since changed by hand.
-                    footerNote = null
-                    footerPick = it
-                },
-                onNote = { label, unknown ->
-                    // Dropped while a sheet is up. The tap names its
-                    // figure once DataStore has written it, so a tap
-                    // followed by a long press can have its note
-                    // arrive after the sheet has opened, and the sheet
-                    // is the fuller explanation of the two.
-                    if (footerPickNow == null) {
-                        footerNoteCount += 1
-                        footerNote = FooterSlotNote(label, unknown, footerNoteCount)
-                    }
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .then(behindViewer)
-                    .padding(bottom = FooterMetrics.BOTTOM_MARGIN_DP.dp),
-            )
-            FooterNote(
-                note = footerNote,
-                theme = readingTheme,
-                onDone = { footerNote = null },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .then(behindViewer)
-                    .padding(bottom = footerNoteBottom(footerReserve)),
-            )
-        }
-        ShortcutNoteOverlay(
-            note = if (!chromeVisible && !showingEnd && !focusReadingActive &&
+        ReaderFooterSection(
+            footerDrawn = footerDrawn,
+            progress = progress,
+            reflowableText = reflowableText,
+            sectionScreens = sectionScreens,
+            bookScreens = bookScreens,
+            footerMode = prefs.footerMode,
+            footerLeft = prefs.footerLeft,
+            footerRight = prefs.footerRight,
+            lockFooterOn = lockFooterOn,
+            footerTurn = footerTurn,
+            readingTheme = readingTheme,
+            onProgressAction = onProgressAction,
+            footerNote = footerNote,
+            onPickSlot = {
+                footerNote = null
+                footerPick = it
+            },
+            onFooterNote = { label, unknown ->
+                if (footerPickNow == null) {
+                    footerNoteCount += 1
+                    footerNote = FooterSlotNote(label, unknown, footerNoteCount)
+                }
+            },
+            onDismissFooterNote = { footerNote = null },
+            footerReserve = footerReserve,
+            appliedPlayerReserve = appliedPlayerReserve,
+            behindViewer = behindViewer,
+            shortcutNote = if (!chromeVisible && !showingEnd && !focusReadingActive &&
                 footerNote == null && jumpBack == null && catchUp == null && !autoScrollControlsShownNow
             ) {
                 shortcutNote
             } else {
                 null
             },
-            theme = readingTheme,
-            reserve = maxOf(if (footerDrawn) footerReserve else 0.dp, appliedPlayerReserve),
-            behindViewer = behindViewer,
-            onDone = { shortcutNote = null },
+            onDismissShortcutNote = { shortcutNote = null },
             modifier = Modifier.align(Alignment.BottomCenter),
         )
 
@@ -5667,83 +5555,53 @@ internal fun ReaderScreen(
         // the thing the reader just asked for, and the page, the pills and
         // the chrome are all what they asked to be shown it over.
         footnote?.let { note ->
-            Box(Modifier.fillMaxSize().then(behindViewer)) {
-                FootnoteCard(
-                    html = note.html,
-                    theme = readingTheme,
-                    anchorY = lastTouchY,
-                    anchorX = lastTouchX,
-                    foldPosture = foldPosture,
-                    onGoToNote = {
-                        onDismissFootnote()
-                        navigator?.let { nav ->
-                            // The captured place predates the card and any
-                            // reveal below. Use it for the return offer before
-                            // the note's layout can move the reader.
-                            val origin = note.origin
-                            val here = origin ?: nav.currentLocator.value
-                            val from = here.restorePoint()
-                            val fragment = note.link.href.toString().substringAfter('#', "")
-                            effectScope.launch {
-                                // The note is hidden in the page it belongs
-                                // to, so going to it without this is going
-                                // nowhere. Revealed before the jump rather
-                                // than after, because after, the reader is
-                                // already looking at the empty place it
-                                // should have been.
-                                //
-                                // Putting a block back into the page moves
-                                // every block after it, so the reveal is held
-                                // in the reflow scope and settled inside it.
-                                // Outside, that movement is the navigator
-                                // announcing pages nobody turned.
-                                if (fragment.isNotEmpty()) {
-                                    reflow.within {
-                                        val before = ExactLocatorAnchor.layoutSignature(nav)
-                                        val revealed = FootnoteLayout.reveal(nav, fragment)
-                                        // The hidden note was skipped when the
-                                        // page's repairs first ran. Once it
-                                        // is visible, mark its first blocks
-                                        // before navigating to it.
-                                        val repaired = reflowableText && repairPage(nav)
-                                        if (revealed || repaired) {
-                                            awaitReflowSettled(nav, before)
-                                        }
+            ReaderFootnoteOverlay(
+                note = note,
+                theme = readingTheme,
+                anchorY = lastTouchY,
+                anchorX = lastTouchX,
+                foldPosture = foldPosture,
+                behindViewer = behindViewer,
+                onDismiss = onDismissFootnote,
+                onGoToNote = {
+                    onDismissFootnote()
+                    navigator?.let { nav ->
+                        val origin = note.origin
+                        val here = origin ?: nav.currentLocator.value
+                        val from = here.restorePoint()
+                        val fragment = note.link.href.toString().substringAfter('#', "")
+                        effectScope.launch {
+                            if (fragment.isNotEmpty()) {
+                                reflow.within {
+                                    val before = ExactLocatorAnchor.layoutSignature(nav)
+                                    val revealed = FootnoteLayout.reveal(nav, fragment)
+                                    val repaired = reflowableText && repairPage(nav)
+                                    if (revealed || repaired) {
+                                        awaitReflowSettled(nav, before)
                                     }
                                 }
-                                // Armed only now, and from the place read
-                                // above. The marker is single use, so a
-                                // reveal that announced anything would have
-                                // spent it on the text moving and left the
-                                // jump itself to be recorded as reading: a
-                                // distance nobody read, taught to the pace
-                                // estimator and published as progress.
-                                // Record the jump even without a verified
-                                // origin. The fallback policy only controls
-                                // whether the reader gets a return offer.
-                                val returnFrom = origin
-                                    ?: here.takeIf { note.mayFallbackToPublishedPlace }
-                                onProgressAction.jumpFrom(
-                                    returnFrom,
-                                    note.mayFallbackToPublishedPlace,
-                                )
-                                val noteDestination = publication.locatorFromLink(note.link)
-                                val noteToken = moves.issue(
-                                    from = from,
-                                    to = noteDestination?.destination(),
-                                    nowMs = SystemClock.elapsedRealtime(),
-                                )
-                                if (!nav.goIfShown(note.link)) {
-                                    moves.cancel(noteToken)
-                                } else if (noteDestination != null) {
-                                    onProgressAction.recordJumpHistory(here, noteDestination)
-                                }
+                            }
+                            val returnFrom = origin
+                                ?: here.takeIf { note.mayFallbackToPublishedPlace }
+                            onProgressAction.jumpFrom(
+                                returnFrom,
+                                note.mayFallbackToPublishedPlace,
+                            )
+                            val noteDestination = publication.locatorFromLink(note.link)
+                            val noteToken = moves.issue(
+                                from = from,
+                                to = noteDestination?.destination(),
+                                nowMs = SystemClock.elapsedRealtime(),
+                            )
+                            if (!nav.goIfShown(note.link)) {
+                                moves.cancel(noteToken)
+                            } else if (noteDestination != null) {
+                                onProgressAction.recordJumpHistory(here, noteDestination)
                             }
                         }
-                    },
-                    onDismiss = onDismissFootnote,
-                )
-            }
+                    }
+                },
+            )
         }
 
         // Above the note guard rather than below it, because a pinch is
@@ -8690,4 +8548,256 @@ private fun ReaderSearchOverlay(
             )
         },
     )
+}
+
+@Composable
+private fun ReaderFocusModeOverlay(
+    activeFocusState: FocusReadingState,
+    prefs: ReaderPrefs,
+    navigator: EpubNavigatorFragment?,
+    publication: Publication,
+    progress: ReaderProgress?,
+    readingTheme: ReaderTheme,
+    effectiveScrolling: Boolean,
+    tapLayout: TapLayout,
+    focusHudVisible: Boolean,
+    onFocusHudVisibleChanged: (Boolean) -> Unit,
+    onFocusReadingAction: ReaderFocusReadingActions,
+    onExitFocus: () -> Unit,
+    onOpenTypography: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val importedFonts by context.container.userFonts.fonts.collectAsStateWithLifecycle()
+    val focusFontFamily = prefs.font.readingFamily(importedFonts)
+    val navigatorOverflow = navigator?.overflow?.collectAsStateWithLifecycle()?.value
+    val focusRtl = isFocusReadingRtl(
+        navigatorProgression = navigatorOverflow?.readingProgression,
+        publicationProgression = publication.metadata.readingProgression,
+    )
+    if (activeFocusState.sentence.isNotBlank()) {
+        FocusReadingOverlay(
+            sentence = activeFocusState.sentence,
+            theme = readingTheme,
+            prefs = prefs,
+            fontFamily = focusFontFamily,
+            rtl = focusRtl,
+            scrolling = effectiveScrolling,
+            tapLayout = tapLayout,
+            chromeVisible = focusHudVisible,
+            onShowChrome = {
+                onFocusReadingAction.pause()
+                onFocusHudVisibleChanged(true)
+            },
+            onHideChrome = { onFocusHudVisibleChanged(false) },
+            onPrevious = { onFocusReadingAction.step(false) },
+            onNext = { onFocusReadingAction.step(true) },
+        )
+    }
+    FocusReadingHud(
+        visible = focusHudVisible,
+        state = activeFocusState,
+        chapterTitle = progress?.chapterTitle ?: activeFocusState.locator.title,
+        bookTitle = publication.metadata.title,
+        progressPercent = progress?.percent
+            ?: activeFocusState.locator.locations.totalProgression?.let { (it * 100).toInt().coerceIn(0, 100) },
+        theme = readingTheme,
+        onExitFocus = onExitFocus,
+        onOpenTypography = onOpenTypography,
+        onAutoAdvanceChanged = { auto -> onFocusReadingAction.setAutoAdvance(auto) },
+        onPlay = {
+            onFocusHudVisibleChanged(false)
+            onFocusReadingAction.play()
+        },
+        onPause = onFocusReadingAction.pause,
+        onSlower = { onFocusReadingAction.stepWpm(-1) },
+        onFaster = { onFocusReadingAction.stepWpm(1) },
+        onPrevious = { onFocusReadingAction.step(false) },
+        onNext = { onFocusReadingAction.step(true) },
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun ReaderAutoScrollAndScrubber(
+    autoScrollArmed: Boolean,
+    effectiveScrolling: Boolean,
+    autoScrollPaused: Boolean,
+    chromeVisible: Boolean,
+    autoScrollControlsLinger: Boolean,
+    blocked: Boolean,
+    eInk: Boolean,
+    autoScrollSpeed: Int,
+    readingTheme: ReaderTheme,
+    onPlay: () -> Unit,
+    onPause: () -> Unit,
+    onSlower: () -> Unit,
+    onFaster: () -> Unit,
+    onStop: () -> Unit,
+    scrubberShown: Boolean,
+    progress: ReaderProgress?,
+    onProgressAction: ReaderProgressActions,
+    onSeekTarget: (Locator) -> Unit,
+    settlePlace: suspend () -> Unit,
+    onGoTo: (GoToOpening) -> Unit,
+    autoScrollModifier: Modifier = Modifier,
+) {
+    val autoScrollControlsUp = autoScrollControlsShown(
+        armed = autoScrollArmed && effectiveScrolling,
+        paused = autoScrollPaused,
+        chromeVisible = chromeVisible,
+        linger = autoScrollControlsLinger,
+        blocked = blocked,
+    )
+    AnimatedVisibility(
+        visible = autoScrollControlsUp,
+        enter = if (eInk) EnterTransition.None else fadeIn(tween(CHROME_ANIM_MS)),
+        exit = if (eInk) ExitTransition.None else fadeOut(tween(CHROME_ANIM_MS)),
+        modifier = autoScrollModifier,
+    ) {
+        AutoScrollControls(
+            playing = !autoScrollPaused && !chromeVisible,
+            speed = autoScrollSpeed,
+            theme = readingTheme,
+            onPlay = onPlay,
+            onPause = onPause,
+            onSlower = onSlower,
+            onFaster = onFaster,
+            onStop = onStop,
+        )
+    }
+    if (scrubberShown) {
+        ChromeEdgeFade(theme = readingTheme, solidAtTop = false)
+        ReadingScrubber(
+            progress = progress,
+            theme = readingTheme,
+            chapterTicks = remember(progress?.totalPositions) {
+                onProgressAction.chapterTicks()
+            },
+            namedChapters = onProgressAction.namedChapters,
+            titleAtPosition = onProgressAction.chapterTitleAtPosition,
+            positionAtProgression = onProgressAction.positionAtProgression,
+            onSeek = seek@{ position ->
+                val target = onProgressAction.locatorAtPosition(position) ?: return@seek false
+                onSeekTarget(target)
+                true
+            },
+            settlePlace = settlePlace,
+            positionNow = onProgressAction.positionNow,
+            onGoTo = onGoTo,
+        )
+    }
+}
+
+@Composable
+private fun rememberFooterDeviceTurnCount(
+    navigator: EpubNavigatorFragment?,
+    footerDrawn: Boolean,
+    footerReadsTheDevice: Boolean,
+): Int {
+    var footerTurn by remember { mutableIntStateOf(0) }
+    LaunchedEffect(navigator, footerDrawn, footerReadsTheDevice) {
+        if (!footerDrawn || !footerReadsTheDevice) return@LaunchedEffect
+        val pages = navigator ?: return@LaunchedEffect
+        pages.currentLocator
+            .map { at ->
+                Triple(
+                    at.href.toString(),
+                    at.locations.position,
+                    at.locations.progression,
+                )
+            }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect { footerTurn += 1 }
+    }
+    return footerTurn
+}
+
+@Composable
+private fun ReaderFooterSection(
+    footerDrawn: Boolean,
+    progress: ReaderProgress?,
+    reflowableText: Boolean,
+    sectionScreens: SectionScreens?,
+    bookScreens: BookScreenEstimate,
+    footerMode: FooterMode,
+    footerLeft: FooterField,
+    footerRight: FooterField,
+    lockFooterOn: Boolean,
+    footerTurn: Int,
+    readingTheme: ReaderTheme,
+    onProgressAction: ReaderProgressActions,
+    footerNote: FooterSlotNote?,
+    onPickSlot: (FooterPickTarget) -> Unit,
+    onFooterNote: (String, Boolean) -> Unit,
+    onDismissFooterNote: () -> Unit,
+    footerReserve: Dp,
+    appliedPlayerReserve: Dp,
+    behindViewer: Modifier,
+    shortcutNote: FooterSlotNote?,
+    onDismissShortcutNote: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (footerDrawn) {
+        ReadingFooter(
+            progress = progress,
+            reflowable = reflowableText,
+            screens = sectionScreens,
+            bookScreens = bookScreens,
+            mode = footerMode,
+            left = footerLeft,
+            right = footerRight,
+            footerLocked = lockFooterOn,
+            turn = footerTurn,
+            theme = readingTheme,
+            onCycleMode = onProgressAction.cycleFooterMode,
+            onCycleField = onProgressAction.cycleFooterField,
+            onPickSlot = onPickSlot,
+            onNote = onFooterNote,
+            modifier = modifier
+                .then(behindViewer)
+                .padding(bottom = FooterMetrics.BOTTOM_MARGIN_DP.dp),
+        )
+        FooterNote(
+            note = footerNote,
+            theme = readingTheme,
+            onDone = onDismissFooterNote,
+            modifier = modifier
+                .then(behindViewer)
+                .padding(bottom = footerNoteBottom(footerReserve)),
+        )
+    }
+    ShortcutNoteOverlay(
+        note = shortcutNote,
+        theme = readingTheme,
+        reserve = maxOf(if (footerDrawn) footerReserve else 0.dp, appliedPlayerReserve),
+        behindViewer = behindViewer,
+        onDone = onDismissShortcutNote,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun ReaderFootnoteOverlay(
+    note: ReaderViewModel.Footnote,
+    theme: ReaderTheme,
+    anchorY: Float?,
+    anchorX: Float?,
+    foldPosture: ReaderFoldPosture,
+    behindViewer: Modifier,
+    onDismiss: () -> Unit,
+    onGoToNote: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize().then(behindViewer)) {
+        FootnoteCard(
+            html = note.html,
+            theme = theme,
+            anchorY = anchorY,
+            anchorX = anchorX,
+            foldPosture = foldPosture,
+            onGoToNote = onGoToNote,
+            onDismiss = onDismiss,
+        )
+    }
 }
