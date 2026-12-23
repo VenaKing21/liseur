@@ -4425,19 +4425,21 @@ internal fun ReaderScreen(
             onShowNote = ::showShortcutNote,
             scope = effectScope,
             captureHere = {
-                val targetNav = navigatorNow ?: return@runCornerShortcut null
-                val current = targetNav.currentLocator.value
-                (if (effectiveScrollingNow) scrolledPlace(targetNav) else capture(targetNav, current))
-                    ?: targetNav.currentLocator.value
+                navigatorNow?.let { targetNav ->
+                    val current = targetNav.currentLocator.value
+                    (if (effectiveScrollingNow) scrolledPlace(targetNav) else capture(targetNav, current))
+                        ?: targetNav.currentLocator.value
+                }
             },
             runShortcutJump = onProgressAction.runShortcutJump,
             navigateTarget = { target ->
-                val liveNav = navigatorNow ?: return@navigateTarget null
-                showingEnd = false
-                onLeftEndpaper()
-                chromeVisible = false
-                followDetached = true
-                navigate(liveNav, target, NavigatorPositionEvent.LOCAL_JUMP)
+                navigatorNow?.let { liveNav ->
+                    showingEnd = false
+                    onLeftEndpaper()
+                    chromeVisible = false
+                    followDetached = true
+                    navigate(liveNav, target, NavigatorPositionEvent.LOCAL_JUMP)
+                }
             },
         )
     }
