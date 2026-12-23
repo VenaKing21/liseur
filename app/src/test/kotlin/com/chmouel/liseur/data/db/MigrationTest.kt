@@ -2333,6 +2333,20 @@ class MigrationTest {
             // Combined local + remote totals include both sessions without double counting.
             assertEquals(2, sessionDao.allOnce().size)
             assertEquals(2_800L, sessionDao.allOnce().sumOf { it.durationMs })
+
+            // Un-shelved external books can persist navigation state without a books row.
+            val navDao = roomDb.bookNavigationStateDao()
+            navDao.upsert(
+                BookNavigationState(
+                    bookUrl = "content://external/unshelved.epub",
+                    historyEntriesJson = "[]",
+                    cursorIndex = -1,
+                    alternateIndex = -1,
+                    pinnedBookmarkId = "bm-ext",
+                    updatedAt = 99L,
+                ),
+            )
+            assertEquals("bm-ext", navDao.get("content://external/unshelved.epub")?.pinnedBookmarkId)
         } finally {
             roomDb.close()
         }
@@ -2342,6 +2356,6 @@ class MigrationTest {
         const val TEST_DB = "migration-test.db"
 
         /** Kept in step with the `version` on [LiseurDatabase]. */
-        const val LATEST = 92
+        const val LATEST = 93
     }
 }

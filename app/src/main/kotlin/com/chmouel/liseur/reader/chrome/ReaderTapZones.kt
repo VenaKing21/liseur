@@ -64,6 +64,7 @@ class ReaderTapZones(
     private val onTurnPage: (forward: Boolean) -> Unit,
     private val onShowChrome: () -> Unit,
     private val onHideChrome: () -> Unit,
+    private val onCornerTap: ((Float, Float, android.view.View, () -> Unit) -> Boolean)? = null,
 ) : InputListener {
 
     override fun onTap(event: TapEvent): Boolean {
@@ -86,11 +87,17 @@ class ReaderTapZones(
         val rtl = navigator.overflow.value.readingProgression == ReadingProgression.RTL
 
         val action = actionAt(event.point.x, event.point.y, width, height, dp, isScrolling(), layout(), rtl)
-        when (action) {
-            Action.Chrome -> onShowChrome()
-            Action.Inert -> Unit
-            is Action.Turn -> onTurnPage(action.forward)
+        val fallback: () -> Unit = {
+            when (action) {
+                Action.Chrome -> onShowChrome()
+                Action.Inert -> Unit
+                is Action.Turn -> onTurnPage(action.forward)
+            }
         }
+        if (onCornerTap != null && onCornerTap.invoke(event.point.x, event.point.y, view, fallback)) {
+            return true
+        }
+        fallback()
         return true
     }
 

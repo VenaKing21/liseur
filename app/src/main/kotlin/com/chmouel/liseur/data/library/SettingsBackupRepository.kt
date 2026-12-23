@@ -1606,6 +1606,11 @@ class SettingsBackupRepository internal constructor(
         app.validateBackupJson(APP_BACKUP_TYPES)
         reader.validateBackupJson(READER_BACKUP_TYPES)
         ServerSettings.validateBackup(app)
+        if (app.has("corner_shortcuts")) {
+            com.chmouel.liseur.data.settings.CornerShortcuts.decodeStrict(
+                app.getString("corner_shortcuts"),
+            )
+        }
         if (app.has("library_filters")) {
             val filters = app.getString("library_filters")
             if (LibraryFilters(options = LibraryFilters.parse(filters)).serialise() != filters) {

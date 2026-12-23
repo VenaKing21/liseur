@@ -38,9 +38,12 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chmouel.liseur.R
+import com.chmouel.liseur.data.settings.CornerPosition
+import com.chmouel.liseur.data.settings.CornerShortcuts
 import com.chmouel.liseur.data.settings.TapLayout
 import com.chmouel.liseur.data.settings.TapSideWidth
 import com.chmouel.liseur.data.settings.TapZones
+import com.chmouel.liseur.reader.chrome.CornerZones
 import com.chmouel.liseur.reader.chrome.FooterMetrics
 import com.chmouel.liseur.reader.chrome.ReaderTapZones
 import com.chmouel.liseur.reader.chrome.ReaderTapZones.Action
@@ -167,8 +170,43 @@ private val TapLayout.previewDescription: Int
  * Each region carries its name where it fits, and the legend under it
  * names the colours, so the picture does not rely on colour alone.
  */
+/** Normalized `[0..1]` rectangle for active corner badges in [PageTapsPreview]. */
+internal data class PreviewCornerBadge(
+    val corner: CornerPosition,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+)
+
+/** Computes normalized `[0..1]` badge bounds matching [CornerZones.compute]. */
+internal fun cornerPreviewBadges(
+    width: Float,
+    height: Float,
+    density: Float,
+    shortcuts: CornerShortcuts,
+): List<PreviewCornerBadge> {
+    if (width <= 0f || height <= 0f || density <= 0f) return emptyList()
+    val layout = CornerZones.compute(width, height, density)
+    return CornerPosition.entries.mapNotNull { corner ->
+        if (!shortcuts.bindingFor(corner).hasAnyAction) return@mapNotNull null
+        val rect = layout.rects[corner] ?: return@mapNotNull null
+        PreviewCornerBadge(
+            corner = corner,
+            left = (rect.left / width).coerceIn(0f, 1f),
+            top = (rect.top / height).coerceIn(0f, 1f),
+            right = (rect.right / width).coerceIn(0f, 1f),
+            bottom = (rect.bottom / height).coerceIn(0f, 1f),
+        )
+    }
+}
+
 @Composable
-internal fun PageTapsPreview(layout: TapLayout, modifier: Modifier = Modifier) {
+internal fun PageTapsPreview(
+    layout: TapLayout,
+    modifier: Modifier = Modifier,
+    cornerShortcuts: CornerShortcuts = CornerShortcuts.FreshInstallDefaults,
+) {
     val window = LocalWindowInfo.current.containerSize
     val densityScope = LocalDensity.current
     val density = densityScope.density
@@ -194,14 +232,25 @@ internal fun PageTapsPreview(layout: TapLayout, modifier: Modifier = Modifier) {
     val rects = remember(layout, width, height, density) {
         pageTapRects(width, height, density, layout)
     }
+    val cornerBadges = remember(cornerShortcuts, width, height, density) {
+        cornerPreviewBadges(width, height, density, cornerShortcuts)
+    }
     val areas = TapArea.entries.filter { area -> rects.any { it.area == area } }
     val colors = TapArea.entries.associateWith { it.color() }
     val onColors = TapArea.entries.associateWith { it.onColor() }
     val labels = TapArea.entries.associateWith { stringResource(it.label) }
     val outline = MaterialTheme.colorScheme.outline
+    val badgeFill = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.28f)
+    val badgeStroke = MaterialTheme.colorScheme.tertiary
     val labelStyle = MaterialTheme.typography.labelMedium
     val measurer = rememberTextMeasurer()
-    val description = stringResource(layout.previewDescription)
+    val baseDescription = stringResource(layout.previewDescription)
+    val activeCornersDescription = stringResource(R.string.page_taps_preview_corners_active)
+    val description = if (cornerBadges.isEmpty()) {
+        baseDescription
+    } else {
+        "$baseDescription. $activeCornersDescription"
+    }
 
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         val shape = RoundedCornerShape(16.dp)
@@ -244,6 +293,20 @@ internal fun PageTapsPreview(layout: TapLayout, modifier: Modifier = Modifier) {
                     } else if (text.size.width <= boxHeight && text.size.height <= boxWidth) {
                         rotate(-90f, pivot = centre) { drawText(text, topLeft = topLeft) }
                     }
+                }
+                cornerBadges.forEach { badge ->
+                    val badgeTopLeft = Offset(badge.left * size.width, badge.top * size.height)
+                    val badgeSize = Size(
+                        (badge.right - badge.left) * size.width,
+                        (badge.bottom - badge.top) * size.height,
+                    )
+                    drawRect(color = badgeFill, topLeft = badgeTopLeft, size = badgeSize)
+                    drawRect(
+                        color = badgeStroke,
+                        topLeft = badgeTopLeft,
+                        size = badgeSize,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx()),
+                    )
                 }
             }
         }

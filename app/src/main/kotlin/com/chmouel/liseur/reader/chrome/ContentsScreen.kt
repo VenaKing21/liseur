@@ -30,9 +30,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -43,11 +45,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import com.chmouel.liseur.readaloud.isSpokenBookmark
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -109,7 +116,7 @@ import org.readium.r2.shared.publication.Publication
 data class ContentsEntry(val depth: Int, val link: Link)
 
 /** The four ways of getting around a book. */
-private enum class ContentsTab(val labelRes: Int) {
+enum class ContentsTab(val labelRes: Int) {
     CONTENTS(R.string.reader_contents),
     BOOKMARKS(R.string.reader_bookmarks),
     HIGHLIGHTS(R.string.reader_highlights),
@@ -143,9 +150,13 @@ fun ContentsScreen(
     /** Null when this book has nowhere to sync to. */
     onSyncBook: (() -> Unit)? = null,
     sidePane: Boolean = false,
+    initialTab: ContentsTab = ContentsTab.CONTENTS,
+    pinnedBookmarkId: String? = null,
+    effectiveReferenceBookmarkId: String? = null,
+    onTogglePinBookmark: ((BookAnnotation) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    var tab by rememberSaveable { mutableStateOf(ContentsTab.CONTENTS) }
+    var tab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
     val eInk = LocalEInk.current
     var backProgress by remember { mutableFloatStateOf(0f) }
     var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
@@ -324,6 +335,10 @@ fun ContentsScreen(
                         onToggleExpanded = toggleExpanded,
                         onDeleted = onAnnotationDeleted,
                         bottomInset = bottomInset,
+                        showBookmarkPins = true,
+                        pinnedBookmarkId = pinnedBookmarkId,
+                        effectiveReferenceBookmarkId = effectiveReferenceBookmarkId,
+                        onTogglePin = onTogglePinBookmark,
                     )
 
                     ContentsTab.HIGHLIGHTS -> AnnotationList(
@@ -433,6 +448,10 @@ private fun AnnotationList(
     onToggleExpanded: (BookAnnotation) -> Unit,
     onDeleted: (BookAnnotation) -> Unit,
     bottomInset: Dp,
+    showBookmarkPins: Boolean = false,
+    pinnedBookmarkId: String? = null,
+    effectiveReferenceBookmarkId: String? = null,
+    onTogglePin: ((BookAnnotation) -> Unit)? = null,
     header: (@Composable () -> Unit)? = null,
 ) {
     if (annotations.isEmpty() && header == null) {
@@ -450,6 +469,9 @@ private fun AnnotationList(
             }
         }
         items(annotations, key = { it.id }) { annotation ->
+            val canPin = showBookmarkPins &&
+                onTogglePin != null &&
+                annotation.locator()?.isSpokenBookmark != true
             AnnotationRow(
                 annotation = annotation,
                 theme = theme,
@@ -457,6 +479,11 @@ private fun AnnotationList(
                 onClick = { onSelected(annotation) },
                 onToggleExpanded = { onToggleExpanded(annotation) },
                 onDelete = { onDeleted(annotation) },
+                isPinned = canPin && annotation.id == pinnedBookmarkId,
+                isFallbackActiveReference = canPin &&
+                    pinnedBookmarkId == null &&
+                    annotation.id == effectiveReferenceBookmarkId,
+                onTogglePin = if (canPin) { { onTogglePin?.invoke(annotation) } } else null,
             )
             HorizontalDivider(color = theme.chromeForeground.copy(alpha = 0.08f))
         }
@@ -497,6 +524,9 @@ private fun AnnotationRow(
     onClick: () -> Unit,
     onToggleExpanded: () -> Unit,
     onDelete: () -> Unit,
+    isPinned: Boolean = false,
+    isFallbackActiveReference: Boolean = false,
+    onTogglePin: (() -> Unit)? = null,
 ) {
     val excerpt = annotation.text?.trim()?.takeIf { it.isNotEmpty() }
     val note = annotation.note?.trim()?.takeIf { it.isNotEmpty() }
@@ -590,6 +620,14 @@ private fun AnnotationRow(
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
+            if (isFallbackActiveReference) {
+                Text(
+                    text = stringResource(R.string.reference_bookmark_active),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
             if (showsExpandToggle(expanded, excerptOverflow, noteOverflow)) {
                 // Its own click target, so opening a mark out to read it is
                 // never mistaken for asking to be taken to it.
@@ -614,6 +652,25 @@ private fun AnnotationRow(
                     )
                 }
             }
+        }
+        if (onTogglePin != null) {
+            val pinState = stringResource(
+                if (isPinned) R.string.reference_bookmark_pinned_state else R.string.reference_bookmark_unpinned_state,
+            )
+            val pinLabel = stringResource(
+                if (isPinned) R.string.reference_bookmark_unpin else R.string.reference_bookmark_pin,
+            )
+            IconButton(
+                onClick = onTogglePin,
+                modifier = Modifier.semantics { stateDescription = pinState },
+            ) {
+                Icon(
+                    imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                    contentDescription = pinLabel,
+                    tint = if (isPinned) MaterialTheme.colorScheme.primary else theme.faded(0.55f),
+                )
+            }
+            Spacer(Modifier.width(4.dp))
         }
         IconButton(onClick = onDelete) {
             Icon(
@@ -719,6 +776,10 @@ internal fun ReaderContents(
     onClose: () -> Unit,
     onSyncBook: (() -> Unit)?,
     sidePane: Boolean = false,
+    initialTab: ContentsTab = ContentsTab.CONTENTS,
+    pinnedBookmarkId: String? = null,
+    effectiveReferenceBookmarkId: String? = null,
+    onTogglePinBookmark: ((BookAnnotation) -> Unit)? = null,
     onOpenPlace: (Locator, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
@@ -764,6 +825,10 @@ internal fun ReaderContents(
                 onClose = onClose,
                 onSyncBook = onSyncBook,
                 sidePane = sidePane,
+                initialTab = initialTab,
+                pinnedBookmarkId = pinnedBookmarkId,
+                effectiveReferenceBookmarkId = effectiveReferenceBookmarkId,
+                onTogglePinBookmark = onTogglePinBookmark,
                 onEntrySelected = { link ->
                     val place = publication.locatorFromLink(link)
                     if (place != null) onOpenPlace(place, false) else onClose()

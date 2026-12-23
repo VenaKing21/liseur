@@ -295,6 +295,7 @@ internal class DriveWorkIdentity(
         val annotations = database.annotationDao()
         val agreements = database.annotationSyncDao()
         val sessions = database.readingSessionDao()
+        val navigationStates = database.bookNavigationStateDao()
         val conflictBookKeys = (store.conflicts().openForAccount(permissionId) +
             store.conflicts().resolvingForAccount(permissionId))
             .mapNotNull { it.bookUrl }
@@ -302,6 +303,7 @@ internal class DriveWorkIdentity(
         val hiddenKeys = (annotations.bookKeysWithPrefix(prefix) +
             agreements.bookKeysWithPrefix(prefix) +
             sessions.bookKeysWithPrefix(prefix) +
+            navigationStates.bookKeysWithPrefix(prefix) +
             conflictBookKeys).toSet()
         if (hiddenKeys.isEmpty()) return
         val moves = mutableListOf<Pair<String, String>>()
@@ -314,6 +316,7 @@ internal class DriveWorkIdentity(
                 annotations.moveBook(hidden, target)
                 agreements.moveBook(hidden, target)
                 sessions.moveBook(hidden, target)
+                navigationStates.moveBook(hidden, target)
                 moves.add(hidden to target)
             }
         }

@@ -1,5 +1,7 @@
 package com.chmouel.liseur.ui.settings
 
+import com.chmouel.liseur.data.settings.CornerPosition
+import com.chmouel.liseur.data.settings.CornerShortcuts
 import com.chmouel.liseur.data.settings.TapLayout
 import com.chmouel.liseur.data.settings.TapZones
 import org.junit.Assert.assertEquals
@@ -21,5 +23,12 @@ class PageTapsPreviewTest {
         assertEquals(back.bottom, forward.top, 0f)
         assertTrue(forward.bottom == 1f)
         assertTrue(rects.none { it.area == TapArea.NOTHING })
+    }
+
+    @Test
+    fun `cornerPreviewBadges reflects active corners only`() {
+        assertTrue(cornerPreviewBadges(1080f, 2400f, 2.5f, CornerShortcuts.AllDisabled).isEmpty())
+        val defaults = cornerPreviewBadges(1080f, 2400f, 2.5f, CornerShortcuts.FreshInstallDefaults)
+        assertEquals(CornerPosition.entries.toSet(), defaults.map { it.corner }.toSet())
     }
 }

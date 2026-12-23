@@ -237,6 +237,7 @@ class AppContainer(
             aiPreferencesDao = database.bookAiPreferencesDao(),
             metadataDao = database.bookMetadataDao(),
             glossaryDao = database.glossaryDao(),
+            navigationStateDao = database.bookNavigationStateDao(),
             onBooksForgetting = { readingTracker.forgettingBooks(it) },
             onBooksForgotten = { urls, committed ->
                 readingTracker.forgotBooks(urls, committed)

@@ -84,6 +84,7 @@ class BookRemovalTest {
             aiPreferencesDao = db.bookAiPreferencesDao(),
             glossaryDao = db.glossaryDao(),
             evaluationDao = db.bookEvaluationDao(),
+            navigationStateDao = db.bookNavigationStateDao(),
             onBooksForgetting = { forgetting += it },
             onBooksForgotten = { urls, committed ->
                 if (committed) {
@@ -222,6 +223,25 @@ class BookRemovalTest {
         assertNull(db.syncPeerStateDao().get("gone", "peer"))
         assertEquals("sha-kept", db.syncPeerStateDao().get("kept", "peer")?.pendingEditionSha)
         assertEquals(listOf("kept"), db.readingSessionDao().observeAll().first().map { it.bookUrl })
+    }
+
+    @Test
+    fun `contentReplaced and deleteByUrls even preserving reading history clear book_navigation_state`() = runTest {
+        db.bookDao().upsert(book("gone"))
+        db.bookDao().upsert(book("swapped"))
+        db.bookDao().upsert(book("kept"))
+        val navDao = db.bookNavigationStateDao()
+        navDao.upsert(com.chmouel.liseur.data.db.BookNavigationState("gone", "[\"a\"]", 0, -1, "bm-gone", 10L))
+        navDao.upsert(com.chmouel.liseur.data.db.BookNavigationState("swapped", "[\"b\"]", 0, -1, "bm-swapped", 10L))
+        navDao.upsert(com.chmouel.liseur.data.db.BookNavigationState("kept", "[\"c\"]", 0, -1, "bm-kept", 10L))
+
+        removal.contentReplaced("swapped")
+        assertNull(navDao.get("swapped"))
+
+        // Even preserveReadingHistory = true must drop corner navigation tape & local pin.
+        removal.deleteByUrls(listOf("gone"), preserveReadingHistory = true)
+        assertNull(navDao.get("gone"))
+        assertNotNull(navDao.get("kept"))
     }
 
     @Test

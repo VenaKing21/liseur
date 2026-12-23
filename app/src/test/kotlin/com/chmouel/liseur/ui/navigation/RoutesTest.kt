@@ -223,4 +223,42 @@ class RoutesTest {
         open.restoreSettingsParent()
         assertEquals(listOf(Route.Library, Route.Settings, Route.About), open)
     }
+
+    @Test
+    fun multiLevelCornerShortcutsRouteSurvivesEncodeOpenSettingsResultAndParentRestore() {
+        val twoPane = mutableListOf<Route>(Route.Library, Route.Settings, Route.SettingsSearch)
+        twoPane.openSettingsResult(Route.CornerShortcuts)
+        assertEquals(
+            listOf(
+                Route.Library,
+                Route.Settings,
+                Route.ReadingNavigation,
+                Route.PageTaps,
+                Route.CornerShortcuts,
+            ),
+            twoPane,
+        )
+
+        val pager = mutableListOf<Route>(Route.Library, Route.SettingsSearch)
+        pager.openSettingsResult(Route.CornerShortcuts)
+        assertEquals(
+            listOf(Route.Library, Route.ReadingNavigation, Route.PageTaps, Route.CornerShortcuts),
+            pager,
+        )
+        assertTrue(Route.CornerShortcuts.isSettingsTree)
+        pager.restoreSettingsParent()
+        assertEquals(
+            listOf(
+                Route.Library,
+                Route.Settings,
+                Route.ReadingNavigation,
+                Route.PageTaps,
+                Route.CornerShortcuts,
+            ),
+            pager,
+        )
+
+        val encoded = encodeRoutes(pager)
+        assertEquals(pager, decodeRoutes(encoded))
+    }
 }

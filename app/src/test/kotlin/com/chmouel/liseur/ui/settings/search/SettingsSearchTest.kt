@@ -126,6 +126,9 @@ class SettingsSearchTest {
         assertEquals(R.string.settings_advanced, SettingsEntries.MobileDownloads.section)
         assertTrue(SettingsEntries.MobileDownloads.advanced)
 
+        assertEquals(Route.CornerShortcuts, SettingsEntries.CornerShortcuts.page)
+        assertEquals(R.string.settings_corner_shortcuts, Route.CornerShortcuts.settingsTitle)
+
         val settingsAdvanced = SettingsEntries.all()
             .filter { it.page == Route.Settings && it.advanced }
             .map { it.key }

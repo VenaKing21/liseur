@@ -1,5 +1,15 @@
 package com.chmouel.liseur.reader
 
+import androidx.annotation.StringRes
+import androidx.compose.ui.platform.LocalLayoutDirection
+import com.chmouel.liseur.data.settings.CornerShortcutAction
+import com.chmouel.liseur.data.settings.CornerShortcuts
+import com.chmouel.liseur.reader.chrome.ContentsTab
+import com.chmouel.liseur.reader.chrome.CornerGestureArbiter
+import com.chmouel.liseur.reader.chrome.CornerLayout
+import com.chmouel.liseur.reader.chrome.CornerRect
+import com.chmouel.liseur.reader.chrome.CornerTapDispatcher
+import com.chmouel.liseur.reader.chrome.CornerZones
 import com.chmouel.liseur.data.remote.RecordingSource
 import com.chmouel.liseur.vocabulary.MAX_VOCABULARY_WORD_LENGTH
 import com.chmouel.liseur.vocabulary.VocabularyBook
@@ -615,6 +625,10 @@ internal fun ReaderScreen(
     foldPosture: ReaderFoldPosture = ReaderFoldPosture.Flat,
     initialEditAnnotationId: String? = null,
     onInitialEditAnnotationHandled: () -> Unit = {},
+    cornerShortcutsFlow: StateFlow<CornerShortcuts> = MutableStateFlow(CornerShortcuts.FreshInstallDefaults),
+    referenceBookmarkFlow: StateFlow<ReaderViewModel.ReferenceBookmarkTarget?> = MutableStateFlow(null),
+    pinnedBookmarkIdFlow: StateFlow<String?> = MutableStateFlow(null),
+    hasLocationHistoryFlow: StateFlow<Boolean> = MutableStateFlow(false),
 ) {
     val builtNavigator = remember { mutableStateOf<EpubNavigatorFragment?>(null) }
     val navigator by rememberViewedFragment(builtNavigator, ::consumeInsetsForReadium)
@@ -627,6 +641,7 @@ internal fun ReaderScreen(
     val chromeTransition = remember { MutableTransitionState(false) }
     val chromeDrawn = { chromeTransition.currentState || chromeTransition.targetState || !chromeTransition.isIdle }
     var showToc by rememberSaveable { mutableStateOf(false) }
+    var tocInitialTab by rememberSaveable { mutableStateOf(ContentsTab.CONTENTS) }
     var searchFor by remember { mutableStateOf<String?>(null) }
     var goToOpening by remember { mutableStateOf<GoToOpening?>(null) }
     var clearingTranslations by remember { mutableStateOf(false) }
@@ -812,6 +827,21 @@ internal fun ReaderScreen(
     val annotations by annotationsFlow.collectAsStateWithLifecycle()
     val searchState by searchFlow.collectAsStateWithLifecycle()
     val bookmarked by bookmarkedFlow.collectAsStateWithLifecycle()
+    val cornerShortcuts by cornerShortcutsFlow.collectAsStateWithLifecycle()
+    val cornerShortcutsNow by rememberUpdatedState(cornerShortcuts)
+    val referenceBookmark by referenceBookmarkFlow.collectAsStateWithLifecycle()
+    val pinnedBookmarkId by pinnedBookmarkIdFlow.collectAsStateWithLifecycle()
+    val blockedByDialogNow by rememberUpdatedState(blockedByDialog)
+    var shortcutNote by remember { mutableStateOf<FooterSlotNote?>(null) }
+    var shortcutNoteCount by remember { mutableLongStateOf(0L) }
+    fun showShortcutNote(@StringRes res: Int) {
+        shortcutNoteCount += 1
+        shortcutNote = FooterSlotNote(label = res, unknown = false, id = shortcutNoteCount)
+    }
+    var translatedBadgeRect by remember { mutableStateOf<CornerRect?>(null) }
+    var cornerLayoutNow by remember { mutableStateOf(CornerLayout(emptyMap())) }
+    val cornerArbiter = remember { CornerGestureArbiter() }
+    var dismissSelectionHook by remember { mutableStateOf<() -> Unit>({}) }
     val dictionary by dictionaryFlow.collectAsStateWithLifecycle()
     val footnote by footnoteFlow.collectAsStateWithLifecycle()
     val syncable by syncableFlow.collectAsStateWithLifecycle()
@@ -1479,9 +1509,15 @@ internal fun ReaderScreen(
         locator: Locator,
         event: NavigatorPositionEvent,
         verify: Boolean = false,
+        recordJumpOrigin: Locator? = null,
     ) {
         val nav = navigatorNow ?: return
-        effectScope.launch { navigate(nav, locator, event, verify) }
+        effectScope.launch {
+            val arrived = navigate(nav, locator, event, verify)
+            if (recordJumpOrigin != null && arrived != null) {
+                onProgressAction.recordJumpHistory(recordJumpOrigin, arrived)
+            }
+        }
     }
 
     val pageCurlSupportedOnDevice = remember {
@@ -2578,6 +2614,11 @@ internal fun ReaderScreen(
             return@LaunchedEffect
         }
         selectionEvents.onEach {
+            if (cornerArbiter.shouldSuppressSelection(touch.serial, SystemClock.uptimeMillis())) {
+                nav.clearSelection()
+                dismissSelectionHook()
+                return@onEach
+            }
             selectionDrag?.selectionChanged(it == SelectionEvent.CHANGED)
             when (it) {
                 SelectionEvent.CHANGED -> {
@@ -2588,7 +2629,14 @@ internal fun ReaderScreen(
             }
         }.collectSettledSelection(
             settleMs = SELECTION_SETTLE_MS,
-            read = { nav.currentSelection() },
+            read = {
+                if (cornerArbiter.shouldSuppressSelection(touch.serial, SystemClock.uptimeMillis())) {
+                    nav.clearSelection()
+                    null
+                } else {
+                    nav.currentSelection()
+                }
+            },
             onSelection = { current ->
                 if (current == null) extensionEnd = null
                 if (current == null && automaticSelection == null) {
@@ -4070,6 +4118,90 @@ internal fun ReaderScreen(
         pageTurner.window = (view.context as? Activity)?.window
         pageTurner.publication = publication
         onPageTurnerChanged(if (nav != null) pageTurner else null)
+        val extendingNow by rememberUpdatedState(extending != null)
+        fun shortcutsActiveNow(): Boolean = CornerGestureArbiter.isShortcutEnvironmentActive(
+            showingEnd = showingEndNow,
+            chromeVisible = chromeVisibleNow,
+            focusReadingActive = focusReadingActiveNow,
+            viewedImageOpen = viewedImageNow != null || openingImageNow,
+            noteShowing = noteShowing,
+            extendingSelection = extendingNow,
+            blockedByDialog = blockedByDialogNow,
+        )
+        fun executeCornerShortcut(action: CornerShortcutAction) {
+            if (!shortcutsActiveNow()) return
+            when (action) {
+                CornerShortcutAction.NONE -> Unit
+                CornerShortcutAction.OPEN_BOOKMARKS -> {
+                    view.performReaderHaptic(ReaderHaptic.CONFIRM)
+                    tocInitialTab = ContentsTab.BOOKMARKS
+                    showToc = true
+                }
+                CornerShortcutAction.OPEN_CONTENTS -> {
+                    view.performReaderHaptic(ReaderHaptic.CONFIRM)
+                    tocInitialTab = ContentsTab.CONTENTS
+                    showToc = true
+                }
+                CornerShortcutAction.TOGGLE_BOOKMARK -> {
+                    if (pageTranslated) {
+                        showShortcutNote(R.string.corner_shortcut_bookmark_unavailable)
+                    } else {
+                        val wasBookmarked = bookmarked
+                        toggleBookmarkHere()
+                        showShortcutNote(
+                            if (wasBookmarked) {
+                                R.string.corner_shortcut_bookmark_removed
+                            } else {
+                                R.string.corner_shortcut_bookmark_added
+                            },
+                        )
+                    }
+                }
+                CornerShortcutAction.GO_TO_REFERENCE_BOOKMARK,
+                CornerShortcutAction.PING_PONG_JUMP_BACK,
+                CornerShortcutAction.HISTORY_BACK,
+                -> {
+                    effectScope.launch {
+                        val targetNav = navigatorNow ?: return@launch
+                        val current = targetNav.currentLocator.value
+                        val freshHere =
+                            (if (effectiveScrollingNow) scrolledPlace(targetNav) else capture(targetNav, current))
+                                ?: targetNav.currentLocator.value
+                        val outcome = onProgressAction.runShortcutJump(action, freshHere) { target ->
+                            val liveNav = navigatorNow ?: return@runShortcutJump null
+                            showingEnd = false
+                            onLeftEndpaper()
+                            chromeVisible = false
+                            followDetached = true
+                            navigate(liveNav, target, NavigatorPositionEvent.LOCAL_JUMP)
+                        }
+                        when (outcome) {
+                            is ReaderViewModel.ShortcutOutcome.Note -> showShortcutNote(outcome.messageRes)
+                            is ReaderViewModel.ShortcutOutcome.Navigated -> view.performReaderHaptic(ReaderHaptic.CONFIRM)
+                            ReaderViewModel.ShortcutOutcome.NoOp -> Unit
+                        }
+                    }
+                }
+            }
+        }
+        val viewConfigForTaps = LocalViewConfiguration.current
+        val cornerTapDispatcher = remember(effectScope) {
+            CornerTapDispatcher(
+                scope = effectScope,
+                doubleTapTimeoutMillis = { viewConfigForTaps.doubleTapTimeoutMillis },
+                isActive = { shortcutsActiveNow() && !isPinching() },
+                onShortcutAction = { _, act -> executeCornerShortcut(act) },
+                onFallbackTap = {},
+            )
+        }
+        LaunchedEffect(chromeVisible, showingEnd, focusReadingActive, blockedByDialog, extending != null) {
+            if (chromeVisible || showingEnd || focusReadingActive) {
+                shortcutNote = null
+            }
+            if (!shortcutsActiveNow()) {
+                cornerTapDispatcher.cancelPending()
+            }
+        }
         val listeners = nav?.let {
             val zones = ReaderTapZones(
                 navigator = it,
@@ -4080,6 +4212,30 @@ internal fun ReaderScreen(
                 onTurnPage = pageTurner::turn,
                 onShowChrome = { chromeVisible = true },
                 onHideChrome = { chromeVisible = false },
+                onCornerTap = { vx, vy, targetView, fallback ->
+                    if (isPinching()) {
+                        cornerTapDispatcher.cancelPending()
+                        false
+                    } else {
+                        val origin = IntArray(2)
+                        targetView.getLocationInWindow(origin)
+                        val (ox, oy) = CornerZones.pointInOuterBox(
+                            viewX = vx,
+                            viewY = vy,
+                            viewWindowX = origin[0].toFloat(),
+                            viewWindowY = origin[1].toFloat(),
+                            boxWindowX = boxInWindow.x,
+                            boxWindowY = boxInWindow.y,
+                        )
+                        cornerTapDispatcher.onTap(
+                            x = ox,
+                            y = oy,
+                            layout = cornerLayoutNow,
+                            shortcuts = cornerShortcutsNow,
+                            fallbackAction = fallback,
+                        )
+                    }
+                },
             )
             listOf(
                 // Before the zones, which it stands in front of: when the
@@ -4155,6 +4311,7 @@ internal fun ReaderScreen(
             pageTurnDrag.abandon()
             pageTurner.window = null
             pageTurner.publication = null
+            cornerTapDispatcher.cancelPending()
             onPageTurnerChanged(null)
             onNavigatorChanged(null)
         }
@@ -4464,6 +4621,17 @@ internal fun ReaderScreen(
                 waited += ANSWER_POLL_MS
             }
             if (touch.serial != serial || touch.moved || touch.pointers != 1 || touch.edgeSwipe != null) return@launch
+            if (cornerArbiter.isLongPressOwnedFor(serial) ||
+                cornerArbiter.longPressActionAt(
+                    x = touch.downAt.x,
+                    y = touch.downAt.y,
+                    layout = cornerLayoutNow,
+                    shortcuts = cornerShortcutsNow,
+                    active = shortcutsActiveNow(),
+                ) != null
+            ) {
+                return@launch
+            }
             // A resize that took this touch keeps it. Without this, a
             // quick pinch held by a still first finger ends with that
             // finger alone and unmoved, which is exactly what a long
@@ -4669,6 +4837,43 @@ internal fun ReaderScreen(
                                 pinchHeld = false
                                 pageTurnDrag.reset()
                                 velocity.resetTracking()
+                                cornerArbiter.beginTouch()
+                                val downPos = down[0].position
+                                val downSerial = touch.serial
+                                val cornerHold = cornerArbiter.longPressActionAt(
+                                    x = downPos.x,
+                                    y = downPos.y,
+                                    layout = cornerLayoutNow,
+                                    shortcuts = cornerShortcutsNow,
+                                    active = shortcutsActiveNow(),
+                                )
+                                if (cornerHold != null) {
+                                    val boundCorner = cornerHold.first
+                                    effectScope.launch {
+                                        delay(longPressMs)
+                                        if (touch.serial != downSerial ||
+                                            touch.moved ||
+                                            touch.pointers != 1 ||
+                                            touch.edgeSwipe != null ||
+                                            touch.claimed ||
+                                            isPinching() ||
+                                            !shortcutsActiveNow()
+                                        ) {
+                                            return@launch
+                                        }
+                                        val liveAction = cornerArbiter.longPressActionAt(
+                                            x = touch.downAt.x,
+                                            y = touch.downAt.y,
+                                            layout = cornerLayoutNow,
+                                            shortcuts = cornerShortcutsNow,
+                                            active = shortcutsActiveNow(),
+                                        )?.takeIf { it.first == boundCorner }?.second ?: return@launch
+                                        touch.claimed = true
+                                        cornerArbiter.claimLongPress(downSerial, SystemClock.uptimeMillis())
+                                        dismissSelectionHook()
+                                        executeCornerShortcut(liveAction)
+                                    }
+                                }
                                 probeUnderFinger(down[0].position)
                             }
 
@@ -5054,6 +5259,7 @@ internal fun ReaderScreen(
                 bookmarked = bookmarked,
                 theme = readingTheme,
                 onToggle = ::toggleBookmarkHere,
+                interactive = !cornerShortcuts.topRight.hasAnyAction,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .then(behindViewer)
@@ -5087,7 +5293,18 @@ internal fun ReaderScreen(
                     .align(Alignment.TopStart)
                     .then(behindViewer)
                     .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                    .padding(start = 12.dp),
+                    .padding(start = 12.dp)
+                    .onGloballyPositioned { coords ->
+                        val pos = coords.positionInWindow()
+                        val left = pos.x - boxInWindow.x
+                        val top = pos.y - boxInWindow.y
+                        translatedBadgeRect = CornerRect(
+                            left = left,
+                            top = top,
+                            right = left + coords.size.width.toFloat(),
+                            bottom = top + coords.size.height.toFloat(),
+                        )
+                    },
             ) {
                 pageTranslation?.let { run ->
                     TranslatedPageMark(
@@ -5282,8 +5499,9 @@ internal fun ReaderScreen(
                         positionAtProgression = onProgressAction.positionAtProgression,
                         onSeek = seek@{ position ->
                             val target = onProgressAction.locatorAtPosition(position) ?: return@seek false
+                            val jumpOrigin = navigatorNow?.currentLocator?.value
                             onProgressAction.onJump()
-                            navigateLater(target, NavigatorPositionEvent.LOCAL_JUMP)
+                            navigateLater(target, NavigatorPositionEvent.LOCAL_JUMP, recordJumpOrigin = jumpOrigin)
                             true
                         },
                         settlePlace = holdReaderScrolledPlace,
@@ -5323,6 +5541,44 @@ internal fun ReaderScreen(
         // one tap away with the rest of the chrome.
         val footerDrawn = listening == null && footerShowing && !showingEnd && !focusReadingActive && !chromeVisible && extending == null &&
             !effectiveScrolling && jumpBack == null && catchUp == null && !translationResumedCue
+        val cutoutInsets = WindowInsets.displayCutout
+        val sysGestureInsets = WindowInsets.systemGestures
+        val layoutDir = LocalLayoutDirection.current
+        val cornerDensity = LocalDensity.current
+        val bottomReservePx = with(cornerDensity) {
+            maxOf(if (footerDrawn) footerReserve else 0.dp, appliedPlayerReserve).toPx()
+        }
+        val badgeExclusion = if (!showingEnd && !chromeVisible && shownTranslation != null) {
+            translatedBadgeRect
+        } else {
+            null
+        }
+        cornerLayoutNow = CornerZones.compute(
+            widthPx = boxSize.width.toFloat(),
+            heightPx = boxSize.height.toFloat(),
+            density = cornerDensity.density,
+            insetLeftPx = maxOf(
+                cutoutInsets.getLeft(cornerDensity, layoutDir),
+                sysGestureInsets.getLeft(cornerDensity, layoutDir),
+            ).toFloat(),
+            insetTopPx = maxOf(
+                cutoutInsets.getTop(cornerDensity),
+                sysGestureInsets.getTop(cornerDensity),
+            ).toFloat(),
+            insetRightPx = maxOf(
+                cutoutInsets.getRight(cornerDensity, layoutDir),
+                sysGestureInsets.getRight(cornerDensity, layoutDir),
+            ).toFloat(),
+            bottomReservePx = bottomReservePx,
+            exclusions = listOfNotNull(badgeExclusion),
+        )
+        val autoScrollControlsShownNow = !showingEnd && autoScrollControlsShown(
+            armed = autoScrollArmed && effectiveScrolling,
+            paused = autoScrollPaused,
+            chromeVisible = chromeVisible,
+            linger = autoScrollControlsLinger,
+            blocked = jumpBack != null || catchUp != null,
+        )
         // The clock and the battery are read when the footer is drawn,
         // and on electronic paper nothing else nudges them, so a page
         // turn has to. A turn usually shows up as a new position in
@@ -5424,6 +5680,21 @@ internal fun ReaderScreen(
                     .padding(bottom = footerNoteBottom(footerReserve)),
             )
         }
+        val showShortcutNoteOverlay = !chromeVisible && !showingEnd && !focusReadingActive &&
+            footerNote == null && jumpBack == null && catchUp == null && !autoScrollControlsShownNow
+        FooterNote(
+            note = if (showShortcutNoteOverlay) shortcutNote else null,
+            theme = readingTheme,
+            onDone = { shortcutNote = null },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .then(behindViewer)
+                .padding(
+                    bottom = footerNoteBottom(
+                        maxOf(if (footerDrawn) footerReserve else 0.dp, appliedPlayerReserve),
+                    ),
+                ),
+        )
 
         // Electronic paper cannot slide: it repaints in whole frames and
         // leaves the last one behind, so a 300ms slide arrives as a stack
@@ -5514,7 +5785,7 @@ internal fun ReaderScreen(
                                 style = MaterialTheme.typography.titleMedium,
                             )
                         }
-                        IconButton(onClick = { showToc = true }) {
+                        IconButton(onClick = { tocInitialTab = ContentsTab.CONTENTS; showToc = true }) {
                             Icon(
                                 Icons.AutoMirrored.Outlined.List,
                                 contentDescription = stringResource(R.string.reader_contents),
@@ -5633,12 +5904,17 @@ internal fun ReaderScreen(
                                     returnFrom,
                                     note.mayFallbackToPublishedPlace,
                                 )
+                                val noteDestination = publication.locatorFromLink(note.link)?.destination()
                                 val noteToken = moves.issue(
                                     from = from,
-                                    to = publication.locatorFromLink(note.link)?.destination(),
+                                    to = noteDestination,
                                     nowMs = SystemClock.elapsedRealtime(),
                                 )
-                                if (!nav.goIfShown(note.link)) moves.cancel(noteToken)
+                                if (!nav.goIfShown(note.link)) {
+                                    moves.cancel(noteToken)
+                                } else if (noteDestination != null) {
+                                    onProgressAction.recordJumpHistory(here, noteDestination)
+                                }
                             }
                         }
                     },
@@ -5686,6 +5962,7 @@ internal fun ReaderScreen(
         selection = null
         tappedSelection = null
     }
+    dismissSelectionHook = ::dismissSelection
 
     // On a translated page, text before the sentence the translation started
     // from stays in the book's language. Null when the page cannot tell.
@@ -6786,7 +7063,10 @@ internal fun ReaderScreen(
             clearingTranslations = clearingTranslations,
             onClearingTranslationsChanged = { clearingTranslations = it },
             onConfirmClearTranslations = onClearTranslations,
-            onNavigateTo = { navigateLater(it, NavigatorPositionEvent.LOCAL_JUMP) },
+            onNavigateTo = { target ->
+                val origin = navigatorNow?.currentLocator?.value
+                navigateLater(target, NavigatorPositionEvent.LOCAL_JUMP, recordJumpOrigin = origin)
+            },
             scrollMode = scrollMode,
             onScrollModeChanged = onScrollModeChanged,
             autoScrollArmed = autoScrollArmed,
@@ -6873,11 +7153,12 @@ internal fun ReaderScreen(
                     onHitSelected = { hit ->
                         // Closed even as a side pane: it sits over the page,
                         // and the hit could land underneath it.
+                        val origin = navigatorNow?.currentLocator?.value
                         searchFor = null
                         searchHit = hit
                         chromeVisible = false
                         onProgressAction.onJump()
-                        navigateLater(hit, NavigatorPositionEvent.LOCAL_JUMP)
+                        navigateLater(hit, NavigatorPositionEvent.LOCAL_JUMP, recordJumpOrigin = origin)
                     },
                     onClose = closeSearch,
                     sidePane = sidePane.enabled,
@@ -6934,6 +7215,7 @@ internal fun ReaderScreen(
                 val syncedAudio = currentAudio()
                 val revision = syncedAudio?.pausedMoveRevision
                 val drag = lastDragAt
+                val syncOrigin = nav.currentLocator.value
                 val target = if (move is PositionMove.BookOrbitCatchUp) {
                     // A seek saves a local position, which would invalidate the offer being verified.
                     go(nav, move.locator, move.event)
@@ -6943,10 +7225,12 @@ internal fun ReaderScreen(
                         showsExactPlace(nav, move.locator)
                     }
                     if (!move.reportArrival(shown) { navigatorNow === nav && moves.generation() == generation && lastDragAt == drag }) return@collectLatest
+                    onProgressAction.recordJumpHistory(syncOrigin, move.locator)
                     move.locator
                 } else {
                     val destination = navigate(nav, move.locator, move.event, verify = true) ?: return@collectLatest
                     if (move is PositionMove.Restore) return@collectLatest
+                    onProgressAction.recordJumpHistory(syncOrigin, destination)
                     destination
                 }
                 if (drag == lastDragAt && syncedAudio != null && syncedAudio.pausedMoveRevision == revision) {
@@ -6970,6 +7254,16 @@ internal fun ReaderScreen(
                     onClose = { showToc = false },
                     onSyncBook = if (syncable) onBookSyncAction.start else null,
                     sidePane = sidePane.enabled,
+                    initialTab = tocInitialTab,
+                    pinnedBookmarkId = pinnedBookmarkId,
+                    effectiveReferenceBookmarkId = referenceBookmark?.annotation?.id,
+                    onTogglePinBookmark = { annotation ->
+                        if (annotation.id == pinnedBookmarkId) {
+                            onAnnotationAction.unpinReferenceBookmark()
+                        } else {
+                            onAnnotationAction.pinReferenceBookmark(annotation.id)
+                        }
+                    },
                     onOpenPlace = { place, refreshOrigin ->
                         showToc = false
                         chromeVisible = false
@@ -6979,9 +7273,13 @@ internal fun ReaderScreen(
                                 val from = if (effectiveScrollingNow) scrolledPlace(nav) else capture(nav, nav.currentLocator.value)
                                 if (navigatorNow !== nav) return@launch
                                 onProgressAction.jumpFrom(from, !effectiveScrollingNow)
-                                navigate(nav, place, NavigatorPositionEvent.LOCAL_JUMP)
+                                val arrived = navigate(nav, place, NavigatorPositionEvent.LOCAL_JUMP)
+                                if (from != null && arrived != null) {
+                                    onProgressAction.recordJumpHistory(from, arrived)
+                                }
                             }
                         } else {
+                            val jumpOrigin = navigatorNow?.currentLocator?.value
                             onProgressAction.onJump()
                             val soughtAudio = readAloud?.seekBookmark(place) == true
                             if (soughtAudio) {
@@ -7000,7 +7298,11 @@ internal fun ReaderScreen(
                                     navigateLater(place.withoutListeningMetadata(), event)
                                 }
                             } else {
-                                navigateLater(place.withoutListeningMetadata(), NavigatorPositionEvent.LOCAL_JUMP)
+                                navigateLater(
+                                    place.withoutListeningMetadata(),
+                                    NavigatorPositionEvent.LOCAL_JUMP,
+                                    recordJumpOrigin = jumpOrigin,
+                                )
                             }
                         }
                     },
@@ -7437,6 +7739,8 @@ class ReaderAnnotationActions(
     val bookmarkSpoken: (Locator) -> Unit,
     val remove: (BookAnnotation) -> Unit,
     val notebookMarkdown: () -> String,
+    val pinReferenceBookmark: (String) -> Unit = {},
+    val unpinReferenceBookmark: () -> Unit = {},
 )
 
 /**
@@ -7597,6 +7901,12 @@ class ReaderProgressActions(
     val resourceTargetFor: (Locator) -> Locator?,
     val prepareLocator: (Locator) -> Locator,
     val onApproximateResume: () -> Unit,
+    val recordJumpHistory: (origin: Locator, destination: Locator) -> Unit = { _, _ -> },
+    val runShortcutJump: suspend (
+        CornerShortcutAction,
+        Locator?,
+        suspend (Locator) -> Locator?,
+    ) -> ReaderViewModel.ShortcutOutcome = { _, _, _ -> ReaderViewModel.ShortcutOutcome.NoOp },
 ) {
     /** The reader is jumping away from wherever they are now. */
     fun onJump() = jumpFrom(null, true)

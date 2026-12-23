@@ -611,6 +611,20 @@ class AnnotationWireTest {
         assertEquals(whole, landed.text)
     }
 
+    @Test
+    fun `bookmark wire stays clean with empty body and zero local pin fields`() {
+        val bookmark = mark(kind = AnnotationKind.BOOKMARK, note = null, text = null)
+        val wire = JSONObject(AnnotationWire.item(bookmark, WORK, 0, null)!!.json)
+        assertEquals("bookmark", wire.getString("kind"))
+        assertFalse(wire.has("body"))
+        assertFalse(wire.has("pinned"))
+        assertFalse(wire.has("is_pinned"))
+
+        val landed = AnnotationWire.toAnnotation(AnnotationWire.record(server(kind = "bookmark", body = "", excerpt = ""))!!, BOOK, bookmark)
+        assertEquals(AnnotationKind.BOOKMARK.name, landed.kind)
+        assertNull(landed.note)
+    }
+
     private companion object {
         const val WORK = "work-1"
         const val BOOK = "file:///books/one.epub"

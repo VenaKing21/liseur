@@ -172,3 +172,26 @@ is saved on release.
 
 *Where:* `ui/settings/PageTapsScreen.kt`,
 `ui/settings/PageTapsPreview.kt`.
+
+## Update: corner shortcuts
+
+Readers consulting reference works or non-linear sections also need
+quick access to bookmarks and jump history without opening the chrome or
+sacrificing the page-turn sides above.
+
+Each of the four physical screen corners (`TOP_LEFT`, `TOP_RIGHT`,
+`BOTTOM_LEFT`, `BOTTOM_RIGHT`, independent of reading direction) accepts
+device-local `Single-Tap`, `Long-Press`, and `Double-Tap` assignments
+from a closed catalog of navigation and bookmark actions inside a
+nested **Corner shortcuts** screen opened from **Page taps**. Like the
+tap-zone sides and width, corner bindings remain strictly local to the
+device (excluded from `SyncableSettings`), respect `TranslatedPageMark` /
+`PageCredit` and the bottom `ReadingFooter` / player reserve, keep
+active corner zones available in scroll mode, and update
+`PageTapsPreview` when any corner is bound.
+
+*Where:* `data/settings/CornerShortcuts.kt`,
+`reader/chrome/CornerZones.kt`,
+`reader/chrome/CornerGestureArbiter.kt`,
+`reader/chrome/CornerTapDispatcher.kt`,
+`ui/settings/CornerShortcutsScreen.kt`.

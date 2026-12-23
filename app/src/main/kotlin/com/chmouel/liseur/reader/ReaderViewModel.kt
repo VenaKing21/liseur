@@ -52,7 +52,11 @@ import com.chmouel.liseur.reader.progress.BookOrbitOpening
 import com.chmouel.liseur.reader.ResourceAddress
 import com.chmouel.liseur.data.db.BookScreen
 import com.chmouel.liseur.data.db.BookScreenDao
+import com.chmouel.liseur.data.db.BookNavigationState
+import com.chmouel.liseur.data.db.BookNavigationStateDao
 import com.chmouel.liseur.data.db.BookReadingMode
+import com.chmouel.liseur.data.db.BookNavigationState
+import com.chmouel.liseur.data.db.BookNavigationStateDao
 import com.chmouel.liseur.data.db.BookReadingModeDao
 import com.chmouel.liseur.data.db.scrollsWith
 import com.chmouel.liseur.data.db.keepsScreenOnWith
@@ -90,6 +94,8 @@ import com.chmouel.liseur.data.settings.ReaderThemeChoice
 import com.chmouel.liseur.data.settings.EdgeBrightness
 import com.chmouel.liseur.data.settings.ReaderOrientation
 import com.chmouel.liseur.data.settings.ScreenHandling
+import com.chmouel.liseur.data.settings.CornerShortcutAction
+import com.chmouel.liseur.data.settings.CornerShortcuts
 import com.chmouel.liseur.data.settings.TapLayout
 import com.chmouel.liseur.data.settings.TypographyRange
 import com.chmouel.liseur.data.settings.syncedVerticalMargins
@@ -111,6 +117,7 @@ import com.chmouel.liseur.reader.progress.ExactLocatorAnchor
 import com.chmouel.liseur.reader.progress.BookChapter
 import com.chmouel.liseur.reader.progress.GoToPageResolver
 import com.chmouel.liseur.reader.progress.GoToQuestions
+import com.chmouel.liseur.reader.progress.LocationHistoryTape
 import com.chmouel.liseur.reader.progress.namedChapters
 import com.chmouel.liseur.reader.progress.pagesLeftInChapter
 import com.chmouel.liseur.reader.footnotes.FootnoteResolver
@@ -126,7 +133,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -231,6 +240,7 @@ class ReaderViewModel(
     private val pausedListening: PausedListening? = null,
     private val listening: ListeningRequest? = null,
     private val pendingRemotePull: (String, Long) -> AudioPull? = { _, _ -> null },
+    private val bookNavigationStateDao: BookNavigationStateDao? = null,
 ) : ViewModel() {
 
     /**
@@ -1387,6 +1397,85 @@ class ReaderViewModel(
     fun onScrollingChanged(scrolling: Boolean) {
         _scrolling.value = scrolling
     }
+
+    /** Physical viewport corner shortcut assignments, kept local to this device. */
+    val cornerShortcuts: StateFlow<CornerShortcuts> = appSettings.settings
+        .map { it.cornerShortcuts }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, CornerShortcuts.FreshInstallDefaults)
+
+    /** Pinned reference target for `GO_TO_REFERENCE_BOOKMARK`, or its automatic fallback. */
+    data class ReferenceBookmarkTarget(
+        val annotation: BookAnnotation,
+        val locator: Locator,
+        val isPinned: Boolean,
+    )
+
+    sealed interface ShortcutOutcome {
+        data class Note(@StringRes val messageRes: Int) : ShortcutOutcome
+        data class Navigated(val target: Locator) : ShortcutOutcome
+        data object NoOp : ShortcutOutcome
+    }
+
+    private val navigationStateMutex = Mutex()
+    private val shortcutNavigationActive = AtomicBoolean(false)
+    @Volatile
+    private var navigationStateHydrated = false
+    private val _locationHistoryTape = MutableStateFlow(LocationHistoryTape.Empty)
+    private val _pinnedBookmarkId = MutableStateFlow<String?>(null)
+
+    val pinnedBookmarkId: StateFlow<String?> = _pinnedBookmarkId.asStateFlow()
+
+    val hasLocationHistory: StateFlow<Boolean> = _locationHistoryTape
+        .map { it.hasHistory }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    init {
+        if (bookNavigationStateDao != null) {
+            viewModelScope.launch {
+                val stored = withContext(Dispatchers.IO) { bookNavigationStateDao.get(bookId) }
+                navigationStateMutex.withLock {
+                    if (!navigationStateHydrated) {
+                        _locationHistoryTape.value = stored?.toTape() ?: LocationHistoryTape.Empty
+                        _pinnedBookmarkId.value = stored?.pinnedBookmarkId
+                        navigationStateHydrated = true
+                    }
+                }
+            }
+        } else {
+            navigationStateHydrated = true
+        }
+    }
+
+    private suspend fun hydrateNavigationStateLocked() {
+        if (navigationStateHydrated) return
+        val stored = bookNavigationStateDao?.let { dao ->
+            withContext(Dispatchers.IO) { dao.get(bookId) }
+        }
+        _locationHistoryTape.value = stored?.toTape() ?: LocationHistoryTape.Empty
+        _pinnedBookmarkId.value = stored?.pinnedBookmarkId
+        navigationStateHydrated = true
+    }
+
+    private suspend fun persistNavigationStateLocked() {
+        val dao = bookNavigationStateDao ?: return
+        val tape = _locationHistoryTape.value
+        val pin = _pinnedBookmarkId.value
+        withContext(NonCancellable + Dispatchers.IO) {
+            dao.upsert(
+                BookNavigationState(
+                    bookUrl = bookId,
+                    historyEntriesJson = tape.encodeJson(),
+                    cursorIndex = tape.cursorIndex,
+                    alternateIndex = tape.alternateIndex,
+                    pinnedBookmarkId = pin,
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+    }
+
+    private fun samePlaceForHistory(one: Locator, other: Locator): Boolean =
+        if (_scrolling.value) sameScreenful(one, other) else samePage(one, other)
 
     /** Which side of the page turns forward and how wide each side is, app-wide. */
     val tapLayout: StateFlow<TapLayout> = appSettings.settings
@@ -3326,6 +3415,195 @@ class ReaderViewModel(
             marks.any { (mark, place) -> mark.isHere(place, here, scrolled) }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
+    val referenceBookmark: StateFlow<ReferenceBookmarkTarget?> =
+        combine(bookmarkPlaces, _pinnedBookmarkId) { marks, pinnedId ->
+            val candidates = marks.mapNotNull { (mark, loc) -> loc?.let { mark to it } }
+            val pinned = pinnedId?.let { id -> candidates.firstOrNull { (mark, _) -> mark.id == id } }
+            if (pinned != null) {
+                return@combine ReferenceBookmarkTarget(
+                    annotation = pinned.first,
+                    locator = pinned.second,
+                    isPinned = true,
+                )
+            }
+            if (pinnedId != null && navigationStateHydrated) {
+                viewModelScope.launch {
+                    navigationStateMutex.withLock {
+                        if (_pinnedBookmarkId.value == pinnedId) {
+                            _pinnedBookmarkId.value = null
+                            persistNavigationStateLocked()
+                        }
+                    }
+                }
+            }
+            val latest = candidates
+                .sortedWith(
+                    compareByDescending<Pair<BookAnnotation, Locator>> { it.first.createdAt }
+                        .thenByDescending { it.first.id },
+                )
+                .firstOrNull()
+                ?: return@combine null
+            ReferenceBookmarkTarget(
+                annotation = latest.first,
+                locator = latest.second,
+                isPinned = false,
+            )
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    fun pinReferenceBookmark(bookmarkId: String) {
+        viewModelScope.launch {
+            navigationStateMutex.withLock {
+                hydrateNavigationStateLocked()
+                _pinnedBookmarkId.value = bookmarkId
+                persistNavigationStateLocked()
+            }
+        }
+    }
+
+    fun unpinReferenceBookmark() {
+        viewModelScope.launch {
+            navigationStateMutex.withLock {
+                hydrateNavigationStateLocked()
+                if (_pinnedBookmarkId.value != null) {
+                    _pinnedBookmarkId.value = null
+                    persistNavigationStateLocked()
+                }
+            }
+        }
+    }
+
+    fun recordNavigationJump(origin: Locator, destination: Locator) {
+        viewModelScope.launch {
+            navigationStateMutex.withLock {
+                hydrateNavigationStateLocked()
+                val prepOrigin = prepareLocator(origin)
+                val prepDest = prepareLocator(destination)
+                val updated = _locationHistoryTape.value.recordJump(
+                    originJson = prepOrigin.toJSON().toString(),
+                    origin = prepOrigin,
+                    destinationJson = prepDest.toJSON().toString(),
+                    destination = prepDest,
+                    samePlace = ::samePlaceForHistory,
+                )
+                if (updated != _locationHistoryTape.value) {
+                    _locationHistoryTape.value = updated
+                    persistNavigationStateLocked()
+                }
+            }
+        }
+    }
+
+    suspend fun runShortcutJump(
+        action: CornerShortcutAction,
+        freshHere: Locator?,
+        navigateTo: suspend (Locator) -> Locator?,
+    ): ShortcutOutcome {
+        if (bookOrbitCatchUpApplying != null || bookOrbitOpening.choice != null) {
+            return ShortcutOutcome.NoOp
+        }
+        if (!shortcutNavigationActive.compareAndSet(false, true)) {
+            return ShortcutOutcome.NoOp
+        }
+        return try {
+            runShortcutJumpLocked(action, freshHere, navigateTo)
+        } finally {
+            shortcutNavigationActive.set(false)
+        }
+    }
+
+    private suspend fun runShortcutJumpLocked(
+        action: CornerShortcutAction,
+        freshHere: Locator?,
+        navigateTo: suspend (Locator) -> Locator?,
+    ): ShortcutOutcome {
+        navigationStateMutex.withLock { hydrateNavigationStateLocked() }
+        val hereRaw = freshHere ?: lastLocator
+        return when (action) {
+            CornerShortcutAction.GO_TO_REFERENCE_BOOKMARK -> {
+                val targetRef = referenceBookmark.value
+                    ?: return ShortcutOutcome.Note(R.string.corner_shortcut_no_bookmarks)
+                val alreadyHere = hereRaw != null &&
+                    targetRef.annotation.isHere(targetRef.locator, hereRaw, _scrolling.value)
+                if (alreadyHere) {
+                    if (_locationHistoryTape.value.hasHistory) {
+                        executePingPong(hereRaw, navigateTo)
+                    } else {
+                        ShortcutOutcome.Note(R.string.corner_shortcut_already_at_reference)
+                    }
+                } else {
+                    val arrived = navigateTo(prepareLocator(targetRef.locator))
+                        ?: return ShortcutOutcome.NoOp
+                    speed.forgetLastPosition()
+                    endPeek()
+                    val origin = hereRaw?.let(::prepareLocator) ?: prepareLocator(arrived)
+                    val dest = prepareLocator(arrived)
+                    navigationStateMutex.withLock {
+                        _locationHistoryTape.value = _locationHistoryTape.value.recordJump(
+                            originJson = origin.toJSON().toString(),
+                            origin = origin,
+                            destinationJson = dest.toJSON().toString(),
+                            destination = dest,
+                            samePlace = ::samePlaceForHistory,
+                        )
+                        persistNavigationStateLocked()
+                    }
+                    onJump(origin, mayFallbackToPublishedPlace = false)
+                    ShortcutOutcome.Navigated(arrived)
+                }
+            }
+            CornerShortcutAction.PING_PONG_JUMP_BACK -> executePingPong(hereRaw, navigateTo)
+            CornerShortcutAction.HISTORY_BACK -> executeHistoryBack(hereRaw, navigateTo)
+            else -> ShortcutOutcome.NoOp
+        }
+    }
+
+    private suspend fun executePingPong(
+        hereRaw: Locator?,
+        navigateTo: suspend (Locator) -> Locator?,
+    ): ShortcutOutcome {
+        val tape = _locationHistoryTape.value
+        if (!tape.hasHistory) return ShortcutOutcome.Note(R.string.corner_shortcut_no_history)
+        val herePrepared = (hereRaw ?: tape.currentEntry()?.let(LocationHistoryTape::parseLocator))
+            ?.let(::prepareLocator)
+            ?: return ShortcutOutcome.NoOp
+        val step = tape.pingPong(
+            currentHereJson = herePrepared.toJSON().toString(),
+            currentHere = herePrepared,
+            samePlace = ::samePlaceForHistory,
+        ) ?: return ShortcutOutcome.Note(R.string.corner_shortcut_no_history)
+        val targetLocator = LocationHistoryTape.parseLocator(step.second) ?: return ShortcutOutcome.NoOp
+        val arrived = navigateTo(prepareLocator(targetLocator)) ?: return ShortcutOutcome.NoOp
+        speed.forgetLastPosition()
+        endPeek()
+        navigationStateMutex.withLock {
+            _locationHistoryTape.value = step.first
+            persistNavigationStateLocked()
+        }
+        return ShortcutOutcome.Navigated(arrived)
+    }
+
+    private suspend fun executeHistoryBack(
+        hereRaw: Locator?,
+        navigateTo: suspend (Locator) -> Locator?,
+    ): ShortcutOutcome {
+        val tape = _locationHistoryTape.value
+        if (!tape.hasStepBack) return ShortcutOutcome.Note(R.string.corner_shortcut_no_history)
+        val hereJson = (hereRaw ?: tape.currentEntry()?.let(LocationHistoryTape::parseLocator))
+            ?.let { prepareLocator(it).toJSON().toString() }
+            ?: return ShortcutOutcome.NoOp
+        val step = tape.stepBack(hereJson)
+            ?: return ShortcutOutcome.Note(R.string.corner_shortcut_no_history)
+        val targetLocator = LocationHistoryTape.parseLocator(step.second) ?: return ShortcutOutcome.NoOp
+        val arrived = navigateTo(prepareLocator(targetLocator)) ?: return ShortcutOutcome.NoOp
+        speed.forgetLastPosition()
+        endPeek()
+        navigationStateMutex.withLock {
+            _locationHistoryTape.value = step.first
+            persistNavigationStateLocked()
+        }
+        return ShortcutOutcome.Navigated(arrived)
+    }
+
     private fun bookmarkForCurrentPage(here: Locator?): BookAnnotation? {
         val scrolled = _scrolling.value
         return bookmarkPlaces.value
@@ -3380,6 +3658,15 @@ class ReaderViewModel(
 
     fun remove(annotation: BookAnnotation) {
         viewModelScope.launch {
+            if (_pinnedBookmarkId.value == annotation.id) {
+                navigationStateMutex.withLock {
+                    hydrateNavigationStateLocked()
+                    if (_pinnedBookmarkId.value == annotation.id) {
+                        _pinnedBookmarkId.value = null
+                        persistNavigationStateLocked()
+                    }
+                }
+            }
             val opened = (_state.value as? UiState.Ready)?.openedBookOrbit
             val sync = bookOrbitAnnotationSync
             if (opened != null && sync != null) {
@@ -3877,6 +4164,7 @@ class ReaderViewModel(
                     pausedListening = container.pausedListening,
                     listening = listening,
                     pendingRemotePull = container.audioStorage::pendingRemotePull,
+                    bookNavigationStateDao = container.database.bookNavigationStateDao(),
                 )
             }
         }

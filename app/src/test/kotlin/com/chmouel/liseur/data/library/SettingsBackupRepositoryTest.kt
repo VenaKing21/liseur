@@ -1100,6 +1100,52 @@ class SettingsBackupRepositoryTest {
     }
 
     @Test
+    fun `export leaves unset corner_shortcuts absent and invalid corner_shortcuts rejects archive while partial restore preserves existing`() = runTest {
+        val fonts = UserFontRepository(context, this, loadCheck = { true })
+        fonts.awaitReady()
+        val app = AppSettingsRepository(store("corner-shortcuts-unset-app.preferences_pb"))
+        val reader = ReaderPreferencesRepository(store("corner-shortcuts-unset-reader.preferences_pb"))
+
+        val backup = File(folder.root, "corner-shortcuts-unset.zip")
+        assertEquals(
+            SettingsBackupExportResult.Exported(0),
+            repository(app, reader, fonts).exportTo(Uri.fromFile(backup)),
+        )
+        ZipFile(backup).use { zip ->
+            val settings = JSONObject(zip.getInputStream(zip.getEntry("settings.json")).bufferedReader().readText())
+            assertFalse(settings.getJSONObject("app").has("corner_shortcuts"))
+        }
+
+        val customShortcuts = com.chmouel.liseur.data.settings.CornerShortcuts.AllDisabled.withAction(
+            com.chmouel.liseur.data.settings.CornerPosition.TOP_LEFT,
+            com.chmouel.liseur.data.settings.CornerTrigger.DOUBLE_TAP,
+            com.chmouel.liseur.data.settings.CornerShortcutAction.PING_PONG_JUMP_BACK,
+        )
+        app.setCornerShortcut(
+            com.chmouel.liseur.data.settings.CornerPosition.TOP_LEFT,
+            com.chmouel.liseur.data.settings.CornerTrigger.DOUBLE_TAP,
+            com.chmouel.liseur.data.settings.CornerShortcutAction.PING_PONG_JUMP_BACK,
+        )
+
+        // Annotation-only / partial archive without corner_shortcuts preserves destination shortcuts.
+        val partialPayload = JSONObject()
+            .put("app", JSONObject().put("theme_mode", "dark"))
+            .put("reader", JSONObject())
+        val partialArchive = archive("partial-no-corners.zip", partialPayload)
+        assertTrue(restore(repository(app, reader, fonts), Uri.fromFile(partialArchive)) is SettingsBackupRestoreResult.Restored)
+        assertEquals(customShortcuts, app.current().cornerShortcuts)
+
+        val badCornerPayload = JSONObject()
+            .put("app", JSONObject().put("corner_shortcuts", "top_left=invalid_action,none,none"))
+            .put("reader", JSONObject())
+        val badCornerArchive = archive("bad-corners.zip", badCornerPayload)
+        assertEquals(
+            SettingsBackupRestoreResult.Failed(SettingsBackupFailure.INVALID_ARCHIVE),
+            restore(repository(app, reader, fonts), Uri.fromFile(badCornerArchive)),
+        )
+    }
+
+    @Test
     fun `restore accepts a page margin between the slider notches`() = runTest {
         val fonts = UserFontRepository(context, this, loadCheck = { true })
         fonts.awaitReady()

@@ -112,6 +112,7 @@ import com.chmouel.liseur.ui.settings.SettingsScreen
 import com.chmouel.liseur.ui.settings.SettingsBackupScreen
 import com.chmouel.liseur.ui.settings.SelectionToolbarScreen
 import com.chmouel.liseur.ui.settings.VocabularySettingsScreen
+import com.chmouel.liseur.ui.settings.CornerShortcutsScreen
 import com.chmouel.liseur.ui.settings.NestedPage
 import com.chmouel.liseur.ui.settings.PageTapsScreen
 import com.chmouel.liseur.ui.settings.ReadingAppearanceScreen
@@ -1305,6 +1306,26 @@ private fun LiseurApp(
                                 tapSideWidth = settings.tapSideWidth,
                                 onTapZones = { scope.launch { repository.setTapZones(it) } },
                                 onTapSideWidth = { scope.launch { repository.setTapSideWidth(it) } },
+                                onBack = back,
+                                cornerShortcuts = settings.cornerShortcuts,
+                                onOpenCornerShortcuts = { backStack.push(Route.CornerShortcuts) },
+                            )
+                        }
+                    }
+
+                    Route.CornerShortcuts -> {
+                        NestedPage {
+                            CornerShortcutsScreen(
+                                shortcuts = settings.cornerShortcuts,
+                                onSetShortcut = { corner, trigger, action ->
+                                    scope.launch { repository.setCornerShortcut(corner, trigger, action) }
+                                },
+                                onResetDefaults = {
+                                    scope.launch { repository.resetCornerShortcutsToDefaults() }
+                                },
+                                onDisableAll = {
+                                    scope.launch { repository.clearAllCornerShortcuts() }
+                                },
                                 onBack = back,
                             )
                         }

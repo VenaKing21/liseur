@@ -1,5 +1,6 @@
 package com.chmouel.liseur.ui.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -11,9 +12,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -28,13 +34,16 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.chmouel.liseur.R
+import com.chmouel.liseur.data.settings.CornerShortcuts
 import com.chmouel.liseur.data.settings.TapLayout
 import com.chmouel.liseur.data.settings.TapSideWidth
 import com.chmouel.liseur.data.settings.TapZones
@@ -65,6 +74,8 @@ fun PageTapsScreen(
     onTapZones: (TapZones) -> Unit,
     onTapSideWidth: (Int) -> Unit,
     onBack: () -> Unit,
+    cornerShortcuts: CornerShortcuts = CornerShortcuts.FreshInstallDefaults,
+    onOpenCornerShortcuts: () -> Unit = {},
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val stops = TapSideWidth.STOPS
@@ -100,6 +111,7 @@ fun PageTapsScreen(
                 if (pinPreview) {
                     PageTapsPreview(
                         layout = TapLayout(tapZones, previewWidth),
+                        cornerShortcuts = cornerShortcuts,
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
                     )
                 }
@@ -112,6 +124,7 @@ fun PageTapsScreen(
                     if (!pinPreview) {
                         PageTapsPreview(
                             layout = TapLayout(tapZones, previewWidth),
+                            cornerShortcuts = cornerShortcuts,
                             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         )
                     }
@@ -122,6 +135,16 @@ fun PageTapsScreen(
                         onPosition = { position = it },
                         onFinished = { onTapSideWidth(stopAt(position)) },
                     )
+                    Card(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                        ListItem(
+                            headlineContent = { Text(stringResource(R.string.settings_corner_shortcuts)) },
+                            supportingContent = { Text(stringResource(R.string.settings_corner_shortcuts_summary)) },
+                            trailingContent = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null) },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            modifier = Modifier
+                                .clickable(role = Role.Button, onClick = onOpenCornerShortcuts),
+                        )
+                    }
                 }
             }
         }

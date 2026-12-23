@@ -54,6 +54,7 @@ class BookRemoval(
     private val metadataDao: com.chmouel.liseur.data.db.BookMetadataDao? = null,
     private val evaluationDao: com.chmouel.liseur.data.db.BookEvaluationDao? = null,
     private val metadataOverrideDao: com.chmouel.liseur.data.db.BookMetadataOverrideDao? = null,
+    private val navigationStateDao: com.chmouel.liseur.data.db.BookNavigationStateDao? = null,
     /** Told inside the transaction of books going, or whose file now holds another book. */
     private val onBooksForgetting: suspend (List<String>) -> Unit = {},
     /** Told the same books again once the outermost transaction committed or rolled back. */
@@ -291,6 +292,7 @@ class BookRemoval(
             uploadRefusalDao?.forgetBook(bookUrl)
             aiPreferencesDao?.forget(bookUrl)
             glossaryDao?.deleteBook(bookUrl)
+            navigationStateDao?.deleteForBook(bookUrl)
             // Both sources described the old book. The file row is
             // written again by [then] from the new contents.
             metadataDao?.forget(bookUrl)
@@ -452,6 +454,7 @@ class BookRemoval(
                 annotationDao.count(stubUrl) == 0 &&
                 annotationSyncDao.countForBook(stubUrl) == 0 &&
                 sessionDao.countForBook(stubUrl) == 0 &&
+                (navigationStateDao?.get(stubUrl) == null) &&
                 peerStateDao.nonCleanPeerStateCountForBook(stubUrl, currentPeerId) == 0 &&
                 identityDao.userOrForeignNamingCountForBook(stubUrl, currentPeerId) == 0 &&
                 !trackerKeeps(stubUrl)
@@ -501,6 +504,7 @@ class BookRemoval(
             annotationDao.count(bookUrl) == 0 &&
             annotationSyncDao.countForBook(bookUrl) == 0 &&
             sessionDao.countForBook(bookUrl) == 0 &&
+            (navigationStateDao?.get(bookUrl) == null) &&
             // What a sync partner has agreed about this entry is state
             // too, and `forget` below would take it with the row.
             peerStateDao.countForBook(bookUrl) == 0 &&
@@ -538,6 +542,7 @@ class BookRemoval(
             identityDao.forgetFingerprints(batch)
             identityDao.forgetAliases(batch)
             identityDao.forgetAmbiguities(batch)
+            navigationStateDao?.forget(batch)
             bookDao.deleteByUrls(batch)
         }
         booksForgotten(bookUrls.distinct())

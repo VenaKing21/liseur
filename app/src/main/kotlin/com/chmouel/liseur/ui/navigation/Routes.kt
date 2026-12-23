@@ -23,6 +23,7 @@ sealed interface Route {
     data object SelectionToolbar : Route
     data object ReadingNavigation : Route
     data object PageTaps : Route
+    data object CornerShortcuts : Route
     data object ReadAloud : Route
     data object Translation : Route
     data object ReadingCompanion : Route
@@ -58,6 +59,7 @@ internal val Route.tag: String
         Route.SelectionToolbar -> "SelectionToolbar"
         Route.ReadingNavigation -> "ReadingNavigation"
         Route.PageTaps -> "PageTaps"
+        Route.CornerShortcuts -> "CornerShortcuts"
         Route.ReadAloud -> "ReadAloud"
         Route.Translation -> "Translation"
         Route.ReadingCompanion -> "ReadingCompanion"
@@ -82,7 +84,7 @@ internal val Route.tag: String
 
 private val objectRoutes: Map<String, Route> = listOf(
     Route.Library, Route.Settings, Route.SettingsSearch, Route.SettingsBackup, Route.ReadingAppearance, Route.SelectionToolbar,
-    Route.ReadingNavigation, Route.PageTaps, Route.ReadAloud, Route.Translation, Route.ReadingCompanion, Route.Services,
+    Route.ReadingNavigation, Route.PageTaps, Route.CornerShortcuts, Route.ReadAloud, Route.Translation, Route.ReadingCompanion, Route.Services,
     Route.WatchedFolders, Route.HiddenBooks, Route.ServerAccount, Route.GoogleDrive, Route.Hardcover, Route.BrowseLibraries, Route.Licences,
     Route.About, Route.Support, Route.Notes, Route.Stats, Route.Vocabulary, Route.VocabularyReview, Route.VocabularySettings,
 ).associateBy { it.tag }
@@ -149,7 +151,7 @@ fun MutableList<Route>.pop() {
 /** Pages opened from Settings, shown beside it on a wide window. */
 val Route.isSettingsPage: Boolean
     get() = when (this) {
-        Route.ReadingAppearance, Route.SelectionToolbar, Route.ReadingNavigation, Route.PageTaps, Route.ReadAloud,
+        Route.ReadingAppearance, Route.SelectionToolbar, Route.ReadingNavigation, Route.PageTaps, Route.CornerShortcuts, Route.ReadAloud,
         Route.Translation, Route.ReadingCompanion, Route.Services, Route.SettingsBackup,
         Route.WatchedFolders, Route.HiddenBooks, Route.About, Route.Support,
         Route.ServerAccount, Route.GoogleDrive, Route.Hardcover, Route.VocabularySettings,
@@ -178,6 +180,7 @@ fun MutableList<Route>.openDetail(route: Route) {
 val Route.settingsParent: Route?
     get() = when (this) {
         Route.PageTaps, Route.SelectionToolbar, Route.VocabularySettings -> Route.ReadingNavigation
+        Route.CornerShortcuts -> Route.PageTaps
         else -> null
     }
 
@@ -185,17 +188,21 @@ val Route.settingsParent: Route?
  * Opens the page a settings search result lives on, closing the search.
  *
  * A row on Settings itself only closes the search, leaving any page open
- * beside it. A nested page opens over its parent, as it would by hand.
+ * beside it. A nested page opens over its ancestor chain, as it would by hand.
  */
 fun MutableList<Route>.openSettingsResult(page: Route) {
     while (lastOrNull() == Route.SettingsSearch) removeAt(lastIndex)
     if (page == Route.Settings) return
-    val parent = page.settingsParent
-    if (parent == null) {
-        openDetail(page)
-    } else {
-        openDetail(parent)
-        push(page)
+    val chain = mutableListOf<Route>()
+    var cursor: Route? = page
+    while (cursor != null) {
+        chain.add(cursor)
+        cursor = cursor.settingsParent
+    }
+    chain.reverse()
+    openDetail(chain.first())
+    for (i in 1 until chain.size) {
+        push(chain[i])
     }
 }
 

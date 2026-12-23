@@ -66,14 +66,16 @@ import com.chmouel.liseur.vocabulary.VocabularyWord
         VocabularyReviewSync::class,
         VocabularyStagedReview::class,
         BookOrbitAnnotationAgreement::class,
+        BookNavigationState::class,
     ],
-    version = 92,
+    version = 93,
     autoMigrations = [
         AutoMigration(from = 80, to = 81),
         AutoMigration(from = 88, to = 89),
         AutoMigration(from = 89, to = 90),
         AutoMigration(from = 90, to = 91),
         AutoMigration(from = 91, to = 92, spec = LiseurDatabase.RefreshAudiobooks::class),
+        AutoMigration(from = 92, to = 93),
     ],
     exportSchema = true,
 )
@@ -110,6 +112,7 @@ abstract class LiseurDatabase : RoomDatabase() {
     abstract fun typographyDao(): BookTypographyDao
     abstract fun bookScreenDao(): BookScreenDao
     abstract fun bookReadingModeDao(): BookReadingModeDao
+    abstract fun bookNavigationStateDao(): BookNavigationStateDao
     abstract fun seriesExtraDao(): SeriesExtraDao
     abstract fun uploadRefusalDao(): UploadRefusalDao
     abstract fun sessionRefusalDao(): SessionRefusalDao

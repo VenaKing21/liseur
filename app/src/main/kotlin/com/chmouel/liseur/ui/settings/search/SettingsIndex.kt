@@ -240,6 +240,9 @@ object SettingsEntries {
     val TapSideWidth = entry(
         "tap_side_width", Route.PageTaps, R.string.settings_tap_side_width, R.string.settings_tap_side_width_detail,
     )
+    val CornerShortcuts = entry(
+        "corner_shortcuts", Route.CornerShortcuts, R.string.settings_corner_shortcuts, R.string.settings_corner_shortcuts_summary,
+    )
 
     // Read aloud
     val ReadAloudProvider = entry("read_aloud_provider", Route.ReadAloud, R.string.read_aloud_settings_provider)
@@ -313,6 +316,7 @@ val Route.settingsTitle: Int
         Route.ReadingAppearance -> R.string.settings_reading_appearance
         Route.ReadingNavigation -> R.string.settings_reading_navigation
         Route.PageTaps -> R.string.settings_page_taps
+        Route.CornerShortcuts -> R.string.settings_corner_shortcuts
         Route.SelectionToolbar -> R.string.selection_arrange
         Route.VocabularySettings -> R.string.vocabulary_title
         Route.ReadAloud -> R.string.read_aloud_settings_title

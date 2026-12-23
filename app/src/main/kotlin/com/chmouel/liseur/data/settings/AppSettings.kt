@@ -2,7 +2,11 @@ package com.chmouel.liseur.data.settings
 
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -441,6 +445,7 @@ data class AppSettings(
     val weeklyGoalMinutes: Int = DEFAULT_WEEKLY_GOAL_MINUTES,
     val highlightPalette: HighlightPalette = HighlightPalette(),
     val selectionActionLayout: SelectionActionLayout = SelectionActionLayout.default,
+    val cornerShortcuts: CornerShortcuts = CornerShortcuts.FreshInstallDefaults,
     val readAloudVoice: String? = null,
     val readAloudModel: String? = null,
     val readAloudProvider: String? = null,
@@ -585,8 +590,63 @@ enum class CompanionDetail(val id: String) {
 
 private val Context.appSettingsStore: DataStore<Preferences> by preferencesDataStore(
     name = "app_settings",
-    produceMigrations = { context -> listOf(LegacySpeechServerMigration(serverNamer(context))) },
+    produceMigrations = { context ->
+        listOf(
+            LegacySpeechServerMigration(serverNamer(context)),
+            CornerShortcutsMigration { hasPreexistingAppInstall(context) },
+        )
+    },
 )
+
+/**
+ * One-shot upgrade check preserving legacy `NONE` corner behavior for users
+ * upgrading from `<= 0.39.0` without probing `liseur.db` on disk (which
+ * [AppContainer] opens before `appSettings`).
+ */
+internal fun hasPreexistingAppInstall(context: Context): Boolean {
+    if (context.preferencesDataStoreFile("reader_preferences").exists()) return true
+    val info = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(0L),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }
+    } catch (_: PackageManager.NameNotFoundException) {
+        return false
+    }
+    return info.firstInstallTime < info.lastUpdateTime
+}
+
+/**
+ * Distinguishes upgrades from fresh installs once on startup, marking
+ * [CORNER_SHORTCUTS_MIGRATED] so fresh installs keep `corner_shortcuts` absent
+ * without being reclassified on subsequent launches.
+ */
+internal class CornerShortcutsMigration(
+    private val isExistingInstall: () -> Boolean,
+) : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        currentData[MIGRATED_KEY] != true && !currentData.contains(SHORTCUTS_KEY)
+
+    override suspend fun migrate(currentData: Preferences): Preferences =
+        currentData.toMutablePreferences().apply {
+            this[MIGRATED_KEY] = true
+            if (currentData.asMap().isNotEmpty() || isExistingInstall()) {
+                this[SHORTCUTS_KEY] = CornerShortcuts.AllDisabled.encode()
+            }
+        }.toPreferences()
+
+    override suspend fun cleanUp() = Unit
+
+    companion object {
+        internal val SHORTCUTS_KEY = stringPreferencesKey("corner_shortcuts")
+        internal val MIGRATED_KEY = booleanPreferencesKey("corner_shortcuts_migrated")
+    }
+}
 
 /** A new server's name: the hosted service it is on, or its host. */
 internal fun serverNamer(context: Context): (String) -> String = { url ->
@@ -659,6 +719,8 @@ class AppSettingsRepository(
         val STATS_RANGE = stringPreferencesKey("stats_range")
         val WEEKLY_GOAL_MINUTES = intPreferencesKey("weekly_goal_minutes")
         val SELECTION_ACTION_LAYOUT = stringPreferencesKey("selection_action_layout")
+        val CORNER_SHORTCUTS = CornerShortcutsMigration.SHORTCUTS_KEY
+        val CORNER_SHORTCUTS_MIGRATED = CornerShortcutsMigration.MIGRATED_KEY
         val HIGHLIGHT_TINTS = stringSetPreferencesKey("highlight_tints_offered")
         val HIGHLIGHT_TINT_DEFAULT = stringPreferencesKey("highlight_tint_default")
         val CATALOG_PARTIAL_DISMISSED = stringPreferencesKey("catalog_partial_dismissed")
@@ -795,6 +857,7 @@ class AppSettingsRepository(
                 p[Keys.WEEKLY_GOAL_MINUTES] ?: AppSettings.DEFAULT_WEEKLY_GOAL_MINUTES,
             ),
             selectionActionLayout = SelectionActionLayout.parse(p[Keys.SELECTION_ACTION_LAYOUT]),
+            cornerShortcuts = CornerShortcuts.decode(p[Keys.CORNER_SHORTCUTS]),
             highlightPalette = HighlightPalette.of(
                 offeredNames = p[Keys.HIGHLIGHT_TINTS],
                 defaultName = p[Keys.HIGHLIGHT_TINT_DEFAULT],
@@ -955,6 +1018,29 @@ class AppSettingsRepository(
 
     suspend fun setTapZones(zones: TapZones) {
         store.edit { it[Keys.TAP_ZONES] = zones.id }
+    }
+
+    suspend fun setCornerShortcut(
+        corner: CornerPosition,
+        trigger: CornerTrigger,
+        action: CornerShortcutAction,
+    ) {
+        store.edit { p ->
+            val current = CornerShortcuts.decode(p[Keys.CORNER_SHORTCUTS])
+            p[Keys.CORNER_SHORTCUTS] = current.withAction(corner, trigger, action).encode()
+        }
+    }
+
+    suspend fun resetCornerShortcutsToDefaults() {
+        store.edit { p ->
+            p.remove(Keys.CORNER_SHORTCUTS)
+        }
+    }
+
+    suspend fun clearAllCornerShortcuts() {
+        store.edit { p ->
+            p[Keys.CORNER_SHORTCUTS] = CornerShortcuts.AllDisabled.encode()
+        }
     }
 
     suspend fun setTapSideWidth(percent: Int) {
@@ -1626,6 +1712,7 @@ internal val APP_BACKUP_TYPES = mapOf(
     "highlight_tints_offered" to BackupValueType.STRING_SET,"lock_footer_on" to BackupValueType.BOOLEAN,
     "highlight_tint_default" to BackupValueType.STRING,
     "selection_action_layout" to BackupValueType.STRING,
+    "corner_shortcuts" to BackupValueType.STRING,
     "read_aloud_voice" to BackupValueType.STRING, "read_aloud_model" to BackupValueType.STRING,
     "read_aloud_provider" to BackupValueType.STRING,
     ServerSettings.SERVERS_NAME to BackupValueType.STRING,

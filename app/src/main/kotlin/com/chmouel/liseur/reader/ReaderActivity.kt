@@ -461,17 +461,26 @@ class ReaderActivity : FragmentActivity() {
                                         },
                                         onFollow = { link, origin ->
                                             navigator?.let { nav ->
+                                                val dest = s.publication.locatorFromLink(link)?.destination()
                                                 followLink(
                                                     link = link,
                                                     from = origin.place,
                                                     moves = moves,
                                                     nowMs = { SystemClock.elapsedRealtime() },
                                                     currentPlace = { nav.currentLocator.value },
-                                                    destinationOf = {
-                                                        s.publication.locatorFromLink(it)?.destination()
-                                                    },
+                                                    destinationOf = { dest },
                                                     go = { nav.goIfShown(it) },
-                                                    onJump = viewModel::onJump,
+                                                    onJump = { from, fallback ->
+                                                        val jumpOrigin = from ?: if (fallback) {
+                                                            nav.currentLocator.value
+                                                        } else {
+                                                            null
+                                                        }
+                                                        if (jumpOrigin != null && dest != null) {
+                                                            viewModel.recordNavigationJump(jumpOrigin, dest)
+                                                        }
+                                                        viewModel.onJump(from, fallback)
+                                                    },
                                                     mayFallbackToPublishedPlace =
                                                         origin.mayFallbackToPublishedPlace,
                                                 )
@@ -757,11 +766,17 @@ class ReaderActivity : FragmentActivity() {
                                             resourceTargetFor = viewModel::resourceTargetFor,
                                             prepareLocator = viewModel::prepareLocator,
                                             onApproximateResume = viewModel::onApproximateResume,
+                                            recordJumpHistory = viewModel::recordNavigationJump,
+                                            runShortcutJump = viewModel::runShortcutJump,
                                         )
                                     },
                                     annotationsFlow = viewModel.annotations,
                                     searchFlow = viewModel.search,
                                     bookmarkedFlow = viewModel.bookmarked,
+                                    cornerShortcutsFlow = viewModel.cornerShortcuts,
+                                    referenceBookmarkFlow = viewModel.referenceBookmark,
+                                    pinnedBookmarkIdFlow = viewModel.pinnedBookmarkId,
+                                    hasLocationHistoryFlow = viewModel.hasLocationHistory,
                                     selectionEvents = viewModel.selectionEvents,
                                     onSelectionDismissed = viewModel::onSelectionCleared,
                                     eInkDisplay = container.eInkDisplay,
@@ -776,6 +791,8 @@ class ReaderActivity : FragmentActivity() {
                                             bookmarkSpoken = viewModel::bookmarkSpoken,
                                             remove = viewModel::remove,
                                             notebookMarkdown = viewModel::notebookMarkdown,
+                                            pinReferenceBookmark = viewModel::pinReferenceBookmark,
+                                            unpinReferenceBookmark = viewModel::unpinReferenceBookmark,
                                         )
                                     },
                                     onSearchAction = remember {

@@ -29,6 +29,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -60,6 +61,7 @@ fun BookmarkRibbon(
     theme: ReaderTheme,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
+    interactive: Boolean = true,
 ) {
     val toggle by rememberUpdatedState(onToggle)
     val view = LocalView.current
@@ -85,10 +87,8 @@ fun BookmarkRibbon(
         if (bookmarked) R.string.reader_remove_bookmark else R.string.reader_add_bookmark,
     )
 
-    Box(
-        contentAlignment = Alignment.TopCenter,
-        modifier = modifier
-            .size(width = 44.dp, height = 44.dp)
+    val inputModifier = if (interactive) {
+        Modifier
             .pointerInput(pullThresholdPx) {
                 detectVerticalDragGestures(
                     onDragStart = {
@@ -119,7 +119,16 @@ fun BookmarkRibbon(
                 )
             }
             .clickable(onClick = onToggle)
-            .semantics { contentDescription = label },
+            .semantics { contentDescription = label }
+    } else {
+        Modifier.clearAndSetSemantics {}
+    }
+
+    Box(
+        contentAlignment = Alignment.TopCenter,
+        modifier = modifier
+            .size(width = 44.dp, height = 44.dp)
+            .then(inputModifier),
     ) {
         Canvas(
             Modifier
