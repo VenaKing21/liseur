@@ -1978,259 +1978,32 @@ internal fun ReaderScreen(
      * is about screens that no longer exist, and is refused for the
      * countdown as well as for the book's length.
      */
-    suspend fun measureSectionScreens(
-        nav: EpubNavigatorFragment,
-        webViews: CachedLookup<WebView>,
-        generation: Int,
-    ) {
-        var previous: SectionScreens? = null
-        repeat(SCREEN_SETTLE_POLLS) {
-            val href = nav.currentLocator.value.href.toString()
-            val web = webViews.current()
-            // The view has to be showing the resource the navigator
-            // names, before the question and again after it. Readium
-            // puts a resource on screen before it publishes having
-            // arrived there, and draws the next chapter in the view
-            // the last one used, so a width measured across that swap
-            // belongs to neither.
-            if (web == null || !ResourceAddress.shows(web.url, href)) {
-                sectionScreens = null
-                return
-            }
-            val measured = SectionScreenProgress.of(web)
-            // A turn came into the reader's hand while the question was
-            // out. The page they are looking at is the photograph, so
-            // the figure under it is left exactly as it was; the drag
-            // ending asks again.
-            if (pageCurl.isRunning) return
-            // The page was rebuilt while the question was out, so the
-            // answer counts screens of a page that is gone. It is
-            // refused for the countdown exactly as it is for the
-            // book's length, and nothing stale is left standing: the
-            // generation moving on is itself a trigger, and the next
-            // pass asks the page it actually has.
-            if (generation != layoutGeneration) {
-                sectionScreens = null
-                return
-            }
-            if (web !== webViews.current() ||
-                !ResourceAddress.shows(web.url, href) ||
-                nav.currentLocator.value.href.toString() != href
-            ) {
-                sectionScreens = null
-                return
-            }
-            val showing = sectionScreens
-            if (showing != null && measured != null && measured.screens != showing.screens) {
-                sectionScreens = null
-            }
-            if (measured != null && measured == previous) {
-                sectionScreens = measured
-                // The book's length follows from the resources that
-                // have been measured, and this is one of them. A
-                // resource that measures differently from last time
-                // throws the older samples away inside `recording`,
-                // because they describe a page that no longer exists.
-                //
-                // The reading is only filed against a stretch of the
-                // book that is this resource's. The progress and the
-                // navigator are published on separate paths, so on a
-                // move the progress may still describe the file the
-                // reader has just left, and filing one file's screens
-                // under another's share of the book would skew the
-                // estimate badly. It is left unrecorded instead; the
-                // progress arriving asks again.
-                val here = progressFlow.value?.resource
-                if (here != null && here.href == href) {
-                    bookScreens = bookScreens
-                        .recording(
-                            generation = generation,
-                            index = here.index,
-                            start = here.start,
-                            end = here.end,
-                            screens = measured.screens,
-                        )
-                }
-                return
-            }
-            previous = measured
-            settleLayout()
-        }
-        sectionScreens = null
-    }
+    ReaderSectionScreensEffect(
+        navigator = navigator,
+        reflowableText = reflowableText,
+        effectiveScrolling = effectiveScrolling,
+        lifecycle = lifecycle,
+        pageCurl = pageCurl,
+        layoutGenerationNow = { layoutGeneration },
+        progressFlow = progressFlow,
+        measuredHrefNow = { measuredHref },
+        onMeasuredHref = { measuredHref = it },
+        sectionScreensNow = { sectionScreens },
+        onSectionScreens = { sectionScreens = it },
+        bookScreensNow = { bookScreens },
+        onBookScreens = { bookScreens = it },
+        settleLayout = { settleLayout() },
+    )
 
-    // The footer's screen count, for a reflowable book being
-    // paginated and for nothing else: a scrolled book has no screens
-    // to turn, and a fixed-layout one is already counted in real
-    // pages.
-    //
-    // It takes both triggers, as everything on this screen that asks
-    // the document a question does. A move alone misses the reflow
-    // that rebuilds the page under a reader who is standing still, and
-    // a layout pass alone misses a turn that moved the page without
-    // changing its shape.
-    LaunchedEffect(navigator, reflowableText, effectiveScrolling, lifecycle) {
-        val nav = navigator
-        if (nav == null || !reflowableText || effectiveScrolling) {
-            sectionScreens = null
-            return@LaunchedEffect
-        }
-        val root = nav.publicationViewOrNull ?: return@LaunchedEffect
-        val webViews = visibleWebViewCache(root)
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            merge(
-                nav.currentLocator.map { },
-                layoutPasses(root),
-                snapshotFlow { pageCurl.isRunning }.map { },
-                // The progress is published on its own path, a little
-                // behind the navigator, and it is what says which
-                // stretch of the book the resource on screen is. A
-                // reading taken before it caught up was measured but
-                // not filed; this is what asks again.
-                progressFlow.map { it?.resource }.distinctUntilChanged().map { },
-                // The page rebuilt at a new type size or a new shape is
-                // a different number of screens, and nothing measured
-                // before it counts.
-                snapshotFlow { layoutGeneration }.map { },
-            ).collect {
-                webViews.invalidate()
-                // A turn held in the hand has already moved the
-                // navigator, while what the reader is looking at is a
-                // photograph of the page they are leaving. The number
-                // under it goes on describing that page until the turn
-                // is either made or put back.
-                if (pageCurl.isRunning) return@collect
-                // A resource the reader has just moved into shares
-                // nothing with the one they left, not even by
-                // coincidence of length, so its figure goes at once
-                // rather than surviving into the new section.
-                val href = nav.currentLocator.value.href.toString()
-                if (href != measuredHref) {
-                    sectionScreens = null
-                    measuredHref = href
-                }
-                measureSectionScreens(nav, webViews, layoutGeneration)
-            }
-        }
-    }
-
-    val focusBlur = FocusPageBlur.shouldBlur(focusReadingActive, eInk)
-    val blurredWebViews = remember(navigator) { java.util.Collections.newSetFromMap(WeakHashMap<WebView, Boolean>()) }
-    LaunchedEffect(navigator, focusBlur, LocalConfiguration.current.orientation) {
-        if (!focusBlur && blurredWebViews.isEmpty()) return@LaunchedEffect
-        val nav = navigator ?: return@LaunchedEffect
-        val root = nav.publicationViewOrNull ?: return@LaunchedEffect
-        val script = FocusPageBlur.scriptFor(focusBlur)
-        suspend fun applyToAll(): Boolean {
-            var needsRetry = false
-            for (web in attachedWebViews(root)) {
-                if (!focusBlur && web !in blurredWebViews) continue
-                val url = web.url
-                if (url.isNullOrBlank() || url == "about:blank") {
-                    needsRetry = true
-                    continue
-                }
-                // A rotation can reload the same URL in the same WebView with a fresh document.
-                if (focusBlur) blurredWebViews.add(web)
-                if (web.evaluateJsResult(script).getOrNull() == "\"ok\"") {
-                    if (!focusBlur) blurredWebViews.remove(web)
-                } else {
-                    needsRetry = true
-                }
-            }
-            return needsRetry
-        }
-        suspend fun applyWithRetry() {
-            var attempt = 0
-            while (applyToAll() && attempt < NIGHT_IMAGE_DIM_MAX_RETRIES) {
-                attempt++
-                delay(NIGHT_IMAGE_DIM_RETRY_MS)
-            }
-        }
-        applyWithRetry()
-        merge(nav.currentLocator.map { }, layoutPasses(root)).conflate().collect {
-            applyWithRetry()
-        }
-    }
-
-    val imageDimFactor = imageDimFactor(readingTheme, prefs.dimImagesInDark, eInk)
-    val dimmedWebViews = remember(navigator) { WeakHashMap<WebView, Pair<String?, Float?>?>() }
-    var everDimmed by remember(navigator) { mutableStateOf(false) }
-    LaunchedEffect(navigator, imageDimFactor) {
-        val dimming = imageDimFactor < NightImageDim.FULL_BRIGHTNESS_EPSILON
-        if (!dimming && !everDimmed) return@LaunchedEffect
-        if (dimming) everDimmed = true
-        val nav = navigator ?: return@LaunchedEffect
-        val root = nav.publicationViewOrNull ?: return@LaunchedEffect
-        val script = NightImageDim.scriptFor(imageDimFactor)
-        suspend fun applyToAll(): Boolean {
-            var needsRetry = false
-            for (web in attachedWebViews(root)) {
-                val url = web.url
-                if (url.isNullOrBlank() || url == "about:blank") {
-                    if (dimming) needsRetry = true
-                    continue
-                }
-                val target = url to imageDimFactor
-                val cached = dimmedWebViews[web]
-                if (cached == target) continue
-                val before = cached
-                dimmedWebViews[web] = url to null
-                val result = web.evaluateJsResult(script)
-                val value = result.getOrNull()
-                when {
-                    value == "\"ok\"" -> dimmedWebViews[web] = target
-                    // Keep cancelled/in-flight inserts eligible for an immediate retry.
-                    value == "\"loading\"" || result.isFailure || value == null -> {
-                        if (dimming || before != null) needsRetry = true
-                    }
-                }
-            }
-            return needsRetry
-        }
-        suspend fun applyWithRetry() {
-            var attempt = 0
-            while (applyToAll() && attempt < NIGHT_IMAGE_DIM_MAX_RETRIES) {
-                attempt++
-                delay(NIGHT_IMAGE_DIM_RETRY_MS)
-            }
-        }
-        applyWithRetry()
-        merge(nav.currentLocator.map { }, layoutPasses(root)).collectLatest {
-            applyWithRetry()
-        }
-    }
-
-    // Asking the maker's screen controller to repaint the page the way
-    // it repaints text.
-    //
-    // Both calls are made against the web view the book is actually
-    // drawn in, because Onyx's are per view and the fragment root is not
-    // the view that holds the prose. Readium builds a fresh web view for
-    // each resource and swaps it in, so this cannot be said once at the
-    // start; it is said again whenever the view on screen is not the one
-    // spoken to last.
-    //
-    // Positions and layout passes are both only prompts to go and look.
-    // Positions alone would miss the page the book opens at, which is
-    // laid out after the position announcing it and may be the only page
-    // a reader visits; layout alone would be at the mercy of a resource
-    // swapped in without one. Neither costs anything it should not: the
-    // common case is finding the same view again and stopping at a
-    // reference comparison.
-    LaunchedEffect(navigator, eInkDisplay, vendorRefresh) {
-        val nav = navigator ?: return@LaunchedEffect
-        if (!vendorRefresh || eInkDisplay.vendor == null) return@LaunchedEffect
-        val root = nav.publicationViewOrNull ?: return@LaunchedEffect
-        var spokenTo: WebView? = null
-        merge(nav.currentLocator.map { }, layoutPasses(root)).collect {
-            val web = visibleWebView(root) ?: return@collect
-            if (web === spokenTo) return@collect
-            spokenTo = web
-            eInkDisplay.readingMode(web)
-            eInkDisplay.optimizeWebView(web)
-        }
-    }
+    ReaderWebViewDisplayEffects(
+        navigator = navigator,
+        focusReadingActive = focusReadingActive,
+        eInk = eInk,
+        readingTheme = readingTheme,
+        dimImagesInDark = prefs.dimImagesInDark,
+        eInkDisplay = eInkDisplay,
+        vendorRefresh = vendorRefresh,
+    )
 
     LaunchedEffect(navigator) {
         val nav = navigator ?: return@LaunchedEffect
@@ -3816,252 +3589,37 @@ internal fun ReaderScreen(
     val autoScrollRunning by rememberUpdatedState(canAutoScroll)
     val density = LocalDensity.current.density
 
-    LaunchedEffect(
-        navigator,
-        canAutoScroll,
-        prefs.autoScrollSpeed,
-        prefs.fontSize,
-        density,
-        lifecycle,
-    ) {
-        if (!canAutoScroll) return@LaunchedEffect
-        val nav = navigator ?: return@LaunchedEffect
-        val root = nav.publicationViewOrNull ?: return@LaunchedEffect
-        val ticker = AutoScrollTicker()
-        val webViews = visibleWebViewCache(root)
-        // The pace cannot change under the loop: every term of it is a
-        // key of this effect, so a reader who moves the slider gets a
-        // new loop rather than a new number in the old one. Working it
-        // out sixty times a second to arrive at the same answer is the
-        // sort of arithmetic a frame should not be spending itself on.
-        val pixelsPerSecond = AutoScrollSpeed.dpPerSecond(
-            step = prefs.autoScrollSpeed,
-            fontSize = prefs.fontSize,
-        ) * density
-        // RESUMED and not merely STARTED: a reader looking at something
-        // else on a split screen is not reading this, and the page they
-        // come back to should be the page they left.
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            ticker.reset()
-            var savedAtNanos = 0L
-            var saving = false
-            // The place kept for the pause outlives this loop, and a
-            // book moved to another chapter while the reader was away
-            // moved without anyone here to see it: the flow below only
-            // starts watching now, and its first value is the state of
-            // things rather than news. A locator from a chapter that is
-            // no longer open is not the reader's place in this one.
-            if (heldPlace.current()?.href != nav.currentLocator.value.href) {
-                heldPlace.retire()
-            }
-            // Two events, told apart because they are not the same news.
-            // Invalidating costs nothing and can be said too often —
-            // the next frame simply looks the view up again — so it
-            // rides both a new position and a layout pass, the pair
-            // this screen already trusts elsewhere: Readium reports
-            // arriving at a resource before laying it out, and a view
-            // that does not exist yet cannot be found.
-            launch {
-                merge(nav.currentLocator.map { }, layoutPasses(root)).collect {
-                    webViews.invalidate()
-                }
-            }
-            // A chapter change, on the other hand, is rare and means
-            // something: the carried fraction belongs to the page that
-            // has gone, and so does the place kept for the pause.
-            // Hanging that off every position — they arrive as the
-            // reader moves within a chapter — would reset the pace
-            // constantly and throw the pause position away for nothing.
-            launch {
-                nav.currentLocator
-                    .map { it.href }
-                    .distinctUntilChanged()
-                    .drop(1)
-                    .collect {
-                        ticker.reset()
-                        savedAtNanos = 0L
-                        heldPlace.retire()
-                    }
-            }
-            while (true) {
-                val now = withFrameNanos { it }
-                val web = webViews.current() ?: continue
-                val vertical = nav.settings.value.verticalText
-                val pixels = ticker.step(nowNanos = now, pixelsPerSecond = pixelsPerSecond)
-                if (pixels <= 0) continue
-                if (!saving && now - savedAtNanos >= AUTO_SCROLL_SAVE_NANOS) {
-                    savedAtNanos = now
-                    saving = true
-                    launch {
-                        try {
-                            val since = heldPlace.mark()
-                            val captured = scrolledPlace(nav)
-                            // One question decides both: a measurement
-                            // the reader has already moved past is not
-                            // worth keeping, and publishing it would
-                            // carry them back to it.
-                            if (captured != null && heldPlace.hold(captured, since)) {
-                                // Auto-scroll is reading, so it teaches
-                                // the pace estimator and counts as time
-                                // spent, which READER_MOVEMENT is what
-                                // carries.
-                                publishCaptured(
-                                    nav,
-                                    captured,
-                                    NavigatorPositionEvent.READER_MOVEMENT,
-                                )
-                            }
-                        } catch (e: CancellationException) {
-                            // The loop is going down anyway, and a
-                            // cancelled measurement is not an answer.
-                            throw e
-                        } catch (_: Exception) {
-                            // A failed round trip must not take the loop
-                            // down with it: this coroutine is the loop's
-                            // child, and an exception here would cancel
-                            // its parent and stop the page for good.
-                        } finally {
-                            saving = false
-                        }
-                    }
-                }
-                // Later text lies below in a book set in lines across,
-                // and to the left in one set in lines down — the same
-                // convention ScrollEdgeTurner reads its drags by.
-                val atEnd = if (vertical) {
-                    !web.canScrollHorizontally(-1)
-                } else {
-                    !web.canScrollVertically(1)
-                }
-                if (atEnd) {
-                    // The last lines have only just arrived. Leave them
-                    // on screen for as long as they took to get there.
-                    val viewport = if (vertical) web.width else web.height
-                    val moved = carryIntoNextChapter(
-                        nav = nav,
-                        pageTurner = pageTurner,
-                        dwellMillis = dwellMillis(viewport, pixelsPerSecond),
-                    )
-                    ticker.reset()
-                    savedAtNanos = 0L
-                    heldPlace.retire()
-                    webViews.invalidate()
-                    if (!moved) {
-                        autoScrollArmed = false
-                        return@repeatOnLifecycle
-                    }
-                    continue
-                }
-                if (vertical) web.scrollBy(-pixels, 0) else web.scrollBy(0, pixels)
-            }
-        }
-    }
+    ReaderAutoScrollLoopEffect(
+        navigator = navigator,
+        canAutoScroll = canAutoScroll,
+        autoScrollSpeed = prefs.autoScrollSpeed,
+        fontSize = prefs.fontSize,
+        density = density,
+        lifecycle = lifecycle,
+        heldPlace = heldPlace,
+        pageTurner = pageTurner,
+        scrolledPlace = { nav -> scrolledPlace(nav) },
+        publishCaptured = { nav, captured, event -> publishCaptured(nav, captured, event) },
+        onStopAutoScroll = { autoScrollArmed = false },
+    )
 
-    /*
-     * The place a manually scrolled book has got to, kept for the pause.
-     *
-     * A page carried by a finger does stop, so Readium's debounce does
-     * land — but `ReaderActivity` marks the reader inactive before the
-     * fragment pauses, and a debounce still in the air when the reader
-     * leaves is then dropped as movement nobody made. The last drag
-     * would go with it.
-     *
-     * So the offset is watched as the reader scrolls and a place is kept
-     * against it, ready to be published on the way out without asking
-     * the document anything. Watching is the view's own scroll offset,
-     * which costs a field read; the document is only asked once that
-     * offset has moved, and no more often than auto-scroll asks it.
-     *
-     * An offset that is the same as it was a moment ago is a page at
-     * rest, and a page at rest has already been answered for. So the
-     * round trip is spent only on a page that moved within the window,
-     * which is the only page whose place can still be in the air.
-     *
-     * It watches for as long as the book is scrolled, whether or not
-     * auto-scroll is armed, because arming is not running: a finger on
-     * the page, the chrome up, a dialog open — all of them stop the
-     * carrying loop and leave the reader free to scroll by hand. One
-     * place is held between the two, so whichever of them last measured
-     * it is the one the pause publishes.
-     */
-    // A place belongs to the navigator that was asked for it and to the
-    // book being scrolled when it was. A fragment recreated underneath
-    // the reader, or a book switched to pages, leaves one behind that
-    // names a document nobody is looking at — and the holder outlives
-    // both, so it has to be told. `onDispose` runs as the keys change,
-    // before anything new can hold against the old generation.
-    DisposableEffect(navigator, effectiveScrolling) {
-        onDispose { heldPlace.retire() }
-    }
-
-    LaunchedEffect(navigator, effectiveScrolling, lifecycle) {
-        val nav = navigator ?: return@LaunchedEffect
-        if (!effectiveScrolling) return@LaunchedEffect
-        val root = nav.publicationViewOrNull ?: return@LaunchedEffect
-        val webViews = visibleWebViewCache(root)
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            launch {
-                merge(nav.currentLocator.map { }, layoutPasses(root)).collect {
-                    webViews.invalidate()
-                }
-            }
-            scrollMovement.reset()
-            while (true) {
-                val web = webViews.current()
-                val offset = scrollOffset(nav, web)
-                // The baseline is taken before the first wait, not after
-                // it, or the first window of a chapter is one nobody was
-                // watching — and the window a reader opens a book in is
-                // exactly the one they scroll in. The page the opening
-                // restored, or a place it was sent to for the reader, is
-                // a new baseline rather than a scroll, including while
-                // that move has not been reported yet.
-                val moved = scrollMovement.sample(
-                    offset,
-                    automatic = gate.isGated || pageMovingForReader(),
-                )
-                // Auto-scroll keeps the same place on its own clock, and
-                // it is the one moving the page: asking twice would be
-                // two round trips for one answer. The offset is still
-                // read, so that whatever it has reached while the loop
-                // ran is the baseline the moment it stops.
-                // Nor while the page follows the voice reading it aloud,
-                // whose place is listening's to save, nor while peeking
-                // at a source.
-                if (moved && !autoScrollRunning && !listeningPlayingNow && companion?.peek?.value == null) {
-                    // A finger on a scrolled page moves the reader
-                    // without a `go` for anything to count, so the one
-                    // place that notices says so. Held open for as long
-                    // as the dragging lasts and let go of a moment
-                    // after it stops: a layout fit settling over a page
-                    // being dragged pulls it back under the finger.
-                    moves.scrolled(SystemClock.elapsedRealtime())
-                    // A place that cannot be had leaves the last one
-                    // standing: it is behind the reader by a tick, where
-                    // the alternative is nothing at all.
-                    val since = heldPlace.mark()
-                    val captured = try {
-                        scrolledPlace(nav)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        null
-                    }
-                    if (captured != null && !gate.isGated && !pageMovingForReader() &&
-                        heldPlace.hold(captured, since)
-                    ) {
-                        scrollHeldUnreported = true
-                        val candidate = candidateFor(nav, captured)
-                        cachedBookOrbitCfi = candidate?.takeIf {
-                            heldPlace.current()?.toJSON()?.toString() == it.locatorJson
-                        }
-                    }
-                }
-                scrollMovement.held()
-                delay(SCROLL_PLACE_POLL_MS)
-            }
-        }
-    }
+    ReaderManualScrollWatcherEffect(
+        navigator = navigator,
+        effectiveScrolling = effectiveScrolling,
+        lifecycle = lifecycle,
+        heldPlace = heldPlace,
+        scrollMovement = scrollMovement,
+        gate = gate,
+        pageMovingForReader = { pageMovingForReader() },
+        autoScrollRunning = { autoScrollRunning },
+        listeningPlayingNow = { listeningPlayingNow },
+        companionPeekActive = { companion?.peek?.value != null },
+        moves = moves,
+        scrolledPlace = { nav -> scrolledPlace(nav) },
+        candidateFor = { nav, captured -> candidateFor(nav, captured) },
+        onScrollHeldUnreported = { scrollHeldUnreported = true },
+        onCachedBookOrbitCfi = { cachedBookOrbitCfi = it },
+    )
 
     /*
      * The last place before the reader leaves.
@@ -9061,4 +8619,392 @@ private suspend fun selectionShowsTranslation(
     }
     val translatedSentence = originalSentence?.let { run.translationOf(it) } ?: return false
     return TranslatedPages.selectionIntersectsAppliedSwap(nav, translatedSentence.sentence)
+}
+
+@Composable
+private fun ReaderSectionScreensEffect(
+    navigator: EpubNavigatorFragment?,
+    reflowableText: Boolean,
+    effectiveScrolling: Boolean,
+    lifecycle: Lifecycle,
+    pageCurl: PageCurlState,
+    layoutGenerationNow: () -> Int,
+    progressFlow: StateFlow<ReaderProgress?>,
+    measuredHrefNow: () -> String?,
+    onMeasuredHref: (String) -> Unit,
+    sectionScreensNow: () -> SectionScreens?,
+    onSectionScreens: (SectionScreens?) -> Unit,
+    bookScreensNow: () -> BookScreenEstimate,
+    onBookScreens: (BookScreenEstimate) -> Unit,
+    settleLayout: suspend () -> Unit,
+) {
+    suspend fun measureSectionScreens(
+        nav: EpubNavigatorFragment,
+        webViews: CachedLookup<WebView>,
+        generation: Int,
+    ) {
+        var previous: SectionScreens? = null
+        repeat(SCREEN_SETTLE_POLLS) {
+            val href = nav.currentLocator.value.href.toString()
+            val web = webViews.current()
+            if (web == null || !ResourceAddress.shows(web.url, href)) {
+                onSectionScreens(null)
+                return
+            }
+            val measured = SectionScreenProgress.of(web)
+            if (pageCurl.isRunning) return
+            if (generation != layoutGenerationNow()) {
+                onSectionScreens(null)
+                return
+            }
+            if (web !== webViews.current() ||
+                !ResourceAddress.shows(web.url, href) ||
+                nav.currentLocator.value.href.toString() != href
+            ) {
+                onSectionScreens(null)
+                return
+            }
+            val showing = sectionScreensNow()
+            if (showing != null && measured != null && measured.screens != showing.screens) {
+                onSectionScreens(null)
+            }
+            if (measured != null && measured == previous) {
+                onSectionScreens(measured)
+                val here = progressFlow.value?.resource
+                if (here != null && here.href == href) {
+                    onBookScreens(
+                        bookScreensNow().recording(
+                            generation = generation,
+                            index = here.index,
+                            start = here.start,
+                            end = here.end,
+                            screens = measured.screens,
+                        ),
+                    )
+                }
+                return
+            }
+            previous = measured
+            settleLayout()
+        }
+        onSectionScreens(null)
+    }
+
+    LaunchedEffect(navigator, reflowableText, effectiveScrolling, lifecycle) {
+        val nav = navigator
+        if (nav == null || !reflowableText || effectiveScrolling) {
+            onSectionScreens(null)
+            return@LaunchedEffect
+        }
+        val root = nav.publicationViewOrNull ?: return@LaunchedEffect
+        val webViews = visibleWebViewCache(root)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            merge(
+                nav.currentLocator.map { },
+                layoutPasses(root),
+                snapshotFlow { pageCurl.isRunning }.map { },
+                progressFlow.map { it?.resource }.distinctUntilChanged().map { },
+                snapshotFlow { layoutGenerationNow() }.map { },
+            ).collect {
+                webViews.invalidate()
+                if (pageCurl.isRunning) return@collect
+                val href = nav.currentLocator.value.href.toString()
+                if (href != measuredHrefNow()) {
+                    onSectionScreens(null)
+                    onMeasuredHref(href)
+                }
+                measureSectionScreens(nav, webViews, layoutGenerationNow())
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderWebViewDisplayEffects(
+    navigator: EpubNavigatorFragment?,
+    focusReadingActive: Boolean,
+    eInk: Boolean,
+    readingTheme: ReaderTheme,
+    dimImagesInDark: Boolean,
+    eInkDisplay: EInkDisplay,
+    vendorRefresh: Boolean,
+) {
+    val focusBlur = FocusPageBlur.shouldBlur(focusReadingActive, eInk)
+    val blurredWebViews = remember(navigator) { Collections.newSetFromMap(WeakHashMap<WebView, Boolean>()) }
+    LaunchedEffect(navigator, focusBlur, LocalConfiguration.current.orientation) {
+        if (!focusBlur && blurredWebViews.isEmpty()) return@LaunchedEffect
+        val nav = navigator ?: return@LaunchedEffect
+        val root = nav.publicationViewOrNull ?: return@LaunchedEffect
+        val script = FocusPageBlur.scriptFor(focusBlur)
+        suspend fun applyToAll(): Boolean {
+            var needsRetry = false
+            for (web in attachedWebViews(root)) {
+                if (!focusBlur && web !in blurredWebViews) continue
+                val url = web.url
+                if (url.isNullOrBlank() || url == "about:blank") {
+                    needsRetry = true
+                    continue
+                }
+                if (focusBlur) blurredWebViews.add(web)
+                if (web.evaluateJsResult(script).getOrNull() == "\"ok\"") {
+                    if (!focusBlur) blurredWebViews.remove(web)
+                } else {
+                    needsRetry = true
+                }
+            }
+            return needsRetry
+        }
+        suspend fun applyWithRetry() {
+            var attempt = 0
+            while (applyToAll() && attempt < NIGHT_IMAGE_DIM_MAX_RETRIES) {
+                attempt++
+                delay(NIGHT_IMAGE_DIM_RETRY_MS)
+            }
+        }
+        applyWithRetry()
+        merge(nav.currentLocator.map { }, layoutPasses(root)).conflate().collect {
+            applyWithRetry()
+        }
+    }
+
+    val imageDimFactor = imageDimFactor(readingTheme, dimImagesInDark, eInk)
+    val dimmedWebViews = remember(navigator) { WeakHashMap<WebView, Pair<String?, Float?>?>() }
+    var everDimmed by remember(navigator) { mutableStateOf(false) }
+    LaunchedEffect(navigator, imageDimFactor) {
+        val dimming = imageDimFactor < NightImageDim.FULL_BRIGHTNESS_EPSILON
+        if (!dimming && !everDimmed) return@LaunchedEffect
+        if (dimming) everDimmed = true
+        val nav = navigator ?: return@LaunchedEffect
+        val root = nav.publicationViewOrNull ?: return@LaunchedEffect
+        val script = NightImageDim.scriptFor(imageDimFactor)
+        suspend fun applyToAll(): Boolean {
+            var needsRetry = false
+            for (web in attachedWebViews(root)) {
+                val url = web.url
+                if (url.isNullOrBlank() || url == "about:blank") {
+                    if (dimming) needsRetry = true
+                    continue
+                }
+                val target = url to imageDimFactor
+                val cached = dimmedWebViews[web]
+                if (cached == target) continue
+                val before = cached
+                dimmedWebViews[web] = url to null
+                val result = web.evaluateJsResult(script)
+                val value = result.getOrNull()
+                when {
+                    value == "\"ok\"" -> dimmedWebViews[web] = target
+                    value == "\"loading\"" || result.isFailure || value == null -> {
+                        if (dimming || before != null) needsRetry = true
+                    }
+                }
+            }
+            return needsRetry
+        }
+        suspend fun applyWithRetry() {
+            var attempt = 0
+            while (applyToAll() && attempt < NIGHT_IMAGE_DIM_MAX_RETRIES) {
+                attempt++
+                delay(NIGHT_IMAGE_DIM_RETRY_MS)
+            }
+        }
+        applyWithRetry()
+        merge(nav.currentLocator.map { }, layoutPasses(root)).collectLatest {
+            applyWithRetry()
+        }
+    }
+
+    LaunchedEffect(navigator, eInkDisplay, vendorRefresh) {
+        val nav = navigator ?: return@LaunchedEffect
+        if (!vendorRefresh || eInkDisplay.vendor == null) return@LaunchedEffect
+        val root = nav.publicationViewOrNull ?: return@LaunchedEffect
+        var spokenTo: WebView? = null
+        merge(nav.currentLocator.map { }, layoutPasses(root)).collect {
+            val web = visibleWebView(root) ?: return@collect
+            if (web === spokenTo) return@collect
+            spokenTo = web
+            eInkDisplay.readingMode(web)
+            eInkDisplay.optimizeWebView(web)
+        }
+    }
+}
+
+@Composable
+private fun ReaderAutoScrollLoopEffect(
+    navigator: EpubNavigatorFragment?,
+    canAutoScroll: Boolean,
+    autoScrollSpeed: Float,
+    fontSize: Double,
+    density: Float,
+    lifecycle: Lifecycle,
+    heldPlace: HeldPlace,
+    pageTurner: PageTurner,
+    scrolledPlace: suspend (EpubNavigatorFragment) -> Locator?,
+    publishCaptured: suspend (EpubNavigatorFragment, Locator, NavigatorPositionEvent) -> Unit,
+    onStopAutoScroll: () -> Unit,
+) {
+    LaunchedEffect(
+        navigator,
+        canAutoScroll,
+        autoScrollSpeed,
+        fontSize,
+        density,
+        lifecycle,
+    ) {
+        if (!canAutoScroll) return@LaunchedEffect
+        val nav = navigator ?: return@LaunchedEffect
+        val root = nav.publicationViewOrNull ?: return@LaunchedEffect
+        val ticker = AutoScrollTicker()
+        val webViews = visibleWebViewCache(root)
+        val pixelsPerSecond = AutoScrollSpeed.dpPerSecond(
+            step = autoScrollSpeed,
+            fontSize = fontSize,
+        ) * density
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            ticker.reset()
+            var savedAtNanos = 0L
+            var saving = false
+            if (heldPlace.current()?.href != nav.currentLocator.value.href) {
+                heldPlace.retire()
+            }
+            launch {
+                merge(nav.currentLocator.map { }, layoutPasses(root)).collect {
+                    webViews.invalidate()
+                }
+            }
+            launch {
+                nav.currentLocator
+                    .map { it.href }
+                    .distinctUntilChanged()
+                    .drop(1)
+                    .collect {
+                        ticker.reset()
+                        savedAtNanos = 0L
+                        heldPlace.retire()
+                    }
+            }
+            while (true) {
+                val now = withFrameNanos { it }
+                val web = webViews.current() ?: continue
+                val vertical = nav.settings.value.verticalText
+                val pixels = ticker.step(nowNanos = now, pixelsPerSecond = pixelsPerSecond)
+                if (pixels <= 0) continue
+                if (!saving && now - savedAtNanos >= AUTO_SCROLL_SAVE_NANOS) {
+                    savedAtNanos = now
+                    saving = true
+                    launch {
+                        try {
+                            val since = heldPlace.mark()
+                            val captured = scrolledPlace(nav)
+                            if (captured != null && heldPlace.hold(captured, since)) {
+                                publishCaptured(
+                                    nav,
+                                    captured,
+                                    NavigatorPositionEvent.READER_MOVEMENT,
+                                )
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                        } finally {
+                            saving = false
+                        }
+                    }
+                }
+                val atEnd = if (vertical) {
+                    !web.canScrollHorizontally(-1)
+                } else {
+                    !web.canScrollVertically(1)
+                }
+                if (atEnd) {
+                    val viewport = if (vertical) web.width else web.height
+                    val moved = carryIntoNextChapter(
+                        nav = nav,
+                        pageTurner = pageTurner,
+                        dwellMillis = dwellMillis(viewport, pixelsPerSecond),
+                    )
+                    ticker.reset()
+                    savedAtNanos = 0L
+                    heldPlace.retire()
+                    webViews.invalidate()
+                    if (!moved) {
+                        onStopAutoScroll()
+                        return@repeatOnLifecycle
+                    }
+                    continue
+                }
+                if (vertical) web.scrollBy(-pixels, 0) else web.scrollBy(0, pixels)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderManualScrollWatcherEffect(
+    navigator: EpubNavigatorFragment?,
+    effectiveScrolling: Boolean,
+    lifecycle: Lifecycle,
+    heldPlace: HeldPlace,
+    scrollMovement: ScrollMovement,
+    gate: OpeningRestoration,
+    pageMovingForReader: () -> Boolean,
+    autoScrollRunning: () -> Boolean,
+    listeningPlayingNow: () -> Boolean,
+    companionPeekActive: () -> Boolean,
+    moves: IssuedMoves,
+    scrolledPlace: suspend (EpubNavigatorFragment) -> Locator?,
+    candidateFor: suspend (EpubNavigatorFragment, Locator) -> BookOrbitLocalCandidate?,
+    onScrollHeldUnreported: () -> Unit,
+    onCachedBookOrbitCfi: (BookOrbitLocalCandidate?) -> Unit,
+) {
+    DisposableEffect(navigator, effectiveScrolling) {
+        onDispose { heldPlace.retire() }
+    }
+
+    LaunchedEffect(navigator, effectiveScrolling, lifecycle) {
+        val nav = navigator ?: return@LaunchedEffect
+        if (!effectiveScrolling) return@LaunchedEffect
+        val root = nav.publicationViewOrNull ?: return@LaunchedEffect
+        val webViews = visibleWebViewCache(root)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            launch {
+                merge(nav.currentLocator.map { }, layoutPasses(root)).collect {
+                    webViews.invalidate()
+                }
+            }
+            scrollMovement.reset()
+            while (true) {
+                val web = webViews.current()
+                val offset = scrollOffset(nav, web)
+                val moved = scrollMovement.sample(
+                    offset,
+                    automatic = gate.isGated || pageMovingForReader(),
+                )
+                if (moved && !autoScrollRunning() && !listeningPlayingNow() && !companionPeekActive()) {
+                    moves.scrolled(SystemClock.elapsedRealtime())
+                    val since = heldPlace.mark()
+                    val captured = try {
+                        scrolledPlace(nav)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (captured != null && !gate.isGated && !pageMovingForReader() &&
+                        heldPlace.hold(captured, since)
+                    ) {
+                        onScrollHeldUnreported()
+                        val candidate = candidateFor(nav, captured)
+                        onCachedBookOrbitCfi(
+                            candidate?.takeIf {
+                                heldPlace.current()?.toJSON()?.toString() == it.locatorJson
+                            },
+                        )
+                    }
+                }
+                scrollMovement.held()
+                delay(SCROLL_PLACE_POLL_MS)
+            }
+        }
+    }
 }
