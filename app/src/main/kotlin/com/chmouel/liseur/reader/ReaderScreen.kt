@@ -5529,20 +5529,6 @@ internal fun ReaderScreen(
 
     // On a translated page, text before the sentence the translation started
     // from stays in the book's language. Null when the page cannot tell.
-    suspend fun selectionShowsTranslation(
-        nav: EpubNavigatorFragment,
-        run: PageTranslation<Locator>,
-        active: ActiveSelection,
-        displayedText: String?,
-    ): Boolean? {
-        val originalSentence = displayedText?.let { text ->
-            ResourceAddress.canonicalPath(active.locator.href.toString())?.let { href ->
-                run.original(href, text, active.locator.text.before)
-            }
-        }
-        val translatedSentence = originalSentence?.let { run.translationOf(it) } ?: return false
-        return TranslatedPages.selectionIntersectsAppliedSwap(nav, translatedSentence.sentence)
-    }
 
     fun lookUpSelection(active: ActiveSelection, automatically: Boolean = false, saveVocabulary: Boolean = false) {
         val translationRun = if (pageTranslated) pageTranslation ?: restoringPageTranslation else null
@@ -8477,7 +8463,7 @@ private fun ReaderNavigatorHost(
     fontKey: String,
     appliedPlayerReserve: Dp,
     behindViewer: Modifier,
-    paddingMargins: Pair<Int, Int>?,
+    paddingMargins: Pair<Double, Double>?,
     footerShowing: Boolean,
     footerReserve: Dp,
     onSelectionDragTouch: (android.view.MotionEvent) -> Unit,
@@ -8618,7 +8604,7 @@ private fun ReaderBottomChromeColumn(
     translate: TranslateFeature,
     translationResumedCue: Boolean,
     onStopTranslatingBook: () -> Unit,
-    onChangeTranslation: () -> Unit,
+    onChangeTranslation: (String?, String, suspend () -> Unit) -> Unit,
     player: @Composable (Modifier, Modifier) -> Unit,
     onPlayerHeightPx: (Int) -> Unit,
     autoScrollArmed: Boolean,
@@ -9060,4 +9046,19 @@ private fun buildSelectionActions(
             )
         },
     )
+}
+
+private suspend fun selectionShowsTranslation(
+    nav: EpubNavigatorFragment,
+    run: PageTranslation<Locator>,
+    active: ActiveSelection,
+    displayedText: String?,
+): Boolean? {
+    val originalSentence = displayedText?.let { text ->
+        ResourceAddress.canonicalPath(active.locator.href.toString())?.let { href ->
+            run.original(href, text, active.locator.text.before)
+        }
+    }
+    val translatedSentence = originalSentence?.let { run.translationOf(it) } ?: return false
+    return TranslatedPages.selectionIntersectsAppliedSwap(nav, translatedSentence.sentence)
 }
