@@ -8522,7 +8522,7 @@ private fun ReaderDefinitionOverlay(
     highlightPalette: HighlightPalette,
     translate: TranslateFeature,
     translateReady: Boolean,
-    translateLabel: String,
+    @StringRes translateLabel: Int,
     processAvailable: Boolean,
     webSearchAvailable: Boolean,
     onSelectInSheetActions: (ActiveSelection) -> SelectionActions,
