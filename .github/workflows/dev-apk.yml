@@ -1,0 +1,78 @@
+name: Dev APK & Schema Check
+
+on:
+  push:
+    branches: [ci-dev-apk]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-package-dev:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+
+      - name: Cache Robolectric SDK jars
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            robolectric-${{ runner.os }}-
+
+      - name: Export Room v93 schema via KSP
+        run: ./gradlew kspFossDebugKotlin --max-workers=1 -Pkotlin.daemon.jvmargs=-Xmx5120m --console=plain
+
+      - name: Upload Room v93 schema
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: room-schema-93
+          path: app/schemas/com.chmouel.liseur.data.db.LiseurDatabase/93.json
+          if-no-files-found: ignore
+
+      - name: Unit tests (foss + play)
+        run: ./gradlew testFossDebugUnitTest testPlayDebugUnitTest --max-workers=1 -Pkotlin.daemon.jvmargs=-Xmx5120m --console=plain
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dev-unit-test-reports
+          path: app/build/reports/tests
+          if-no-files-found: ignore
+
+      - name: Lint (foss + play)
+        run: |
+          ./gradlew lintFossDebug --no-daemon --max-workers=1 -Dorg.gradle.jvmargs="-Xmx5120m -Dfile.encoding=UTF-8" --console=plain
+          ./gradlew lintPlayDebug --no-daemon --max-workers=1 -Dorg.gradle.jvmargs="-Xmx5120m -Dfile.encoding=UTF-8" --console=plain
+
+      - name: Upload lint reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dev-lint-reports
+          path: |
+            app/build/reports/lint-results-fossDebug.html
+            app/build/reports/lint-results-playDebug.html
+          if-no-files-found: ignore
+
+      - name: Assemble .dev APKs (foss + play)
+        run: ./gradlew assembleFossDev assemblePlayDev --max-workers=1 -Pkotlin.daemon.jvmargs=-Xmx5120m --console=plain
+
+      - name: Upload .dev APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: liseur-dev-apk
+          path: app/build/outputs/apk/*/dev/*.apk
