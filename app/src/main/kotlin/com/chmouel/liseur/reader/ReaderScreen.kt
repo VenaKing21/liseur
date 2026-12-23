@@ -5636,145 +5636,32 @@ internal fun ReaderScreen(
         // leaves the last one behind, so a 300ms slide arrives as a stack
         // of smeared bars. Snapping it into place is the same gesture,
         // drawn once.
-        val chromeEnter = if (eInk) {
-            EnterTransition.None
-        } else {
-            slideInVertically(tween(CHROME_ANIM_MS)) { -it } +
-                fadeIn(tween(CHROME_ANIM_MS))
-        }
-        val chromeExit = if (eInk) {
-            ExitTransition.None
-        } else {
-            slideOutVertically(tween(CHROME_ANIM_MS)) { -it } +
-                fadeOut(tween(CHROME_ANIM_MS))
-        }
-        AnimatedVisibility(
-            visibleState = chromeTransition,
-            enter = chromeEnter,
-            exit = chromeExit,
+        ReaderTopChromeOverlay(
+            chromeTransition = chromeTransition,
+            eInk = eInk,
+            hasAudio = audio != null,
+            chooseNarration = chooseNarration,
+            bookTitleText = publication.metadata.title.orEmpty(),
+            readingTheme = readingTheme,
+            bookmarked = bookmarked,
+            onBack = onBack,
+            onStopAudio = {
+                chromeVisible = false
+                readAloudFeature.stop()
+            },
+            onOpenSearch = { searchFor = "" },
+            onOpenTypography = {
+                advancedOpenedFromMore = false
+                sheet = ReaderSheet.TYPOGRAPHY
+            },
+            onOpenContents = {
+                tocInitialTab = ContentsTab.CONTENTS
+                showToc = true
+            },
+            onToggleBookmark = ::toggleBookmarkHere,
+            onOpenMore = { sheet = ReaderSheet.MORE },
             modifier = Modifier.align(Alignment.TopCenter).then(behindViewer),
-        ) {
-            Column {
-                // Back, six actions and edge padding take 344 dp before the title.
-                val separateRow = (audio != null || chooseNarration != null) && windowWidth() < 440.dp
-                val narrationButton: @Composable () -> Unit = {
-                    if (audio != null) {
-                        IconButton(
-                            onClick = {
-                                chromeVisible = false
-                                readAloudFeature.stop()
-                            },
-                        ) {
-                            Icon(Icons.AutoMirrored.Outlined.MenuBook, stringResource(R.string.audiobook_stop))
-                        }
-                    } else if (chooseNarration != null) {
-                        IconButton(onClick = chooseNarration) {
-                            Icon(Icons.Outlined.Headphones, stringResource(R.string.audiobook_choose))
-                        }
-                    }
-                }
-                val bookTitle: @Composable (Modifier) -> Unit = { modifier ->
-                    Text(
-                        text = publication.metadata.title.orEmpty(),
-                        modifier = modifier,
-                        color = readingTheme.chromeForeground,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                TopAppBar(
-                    title = { if (!separateRow) bookTitle(Modifier) },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.reader_back),
-                            )
-                        }
-                    },
-                    actions = {
-                        if (!separateRow) narrationButton()
-                        IconButton(onClick = { searchFor = "" }) {
-                            Icon(
-                                Icons.Outlined.Search,
-                                contentDescription = stringResource(R.string.reader_search),
-                            )
-                        }
-                        // "Aa" is what a reader looks for and what every other
-                        // reading app draws here, so it stays — but it is a
-                        // picture of two letters, not a word, and TalkBack
-                        // announcing "Aa" describes nothing. The button says
-                        // what it opens instead.
-                        val typographyLabel = stringResource(R.string.reader_typography)
-                        IconButton(
-                            onClick = {
-                                advancedOpenedFromMore = false
-                                sheet = ReaderSheet.TYPOGRAPHY
-                            },
-                            modifier = Modifier.semantics {
-                                contentDescription = typographyLabel
-                            },
-                        ) {
-                            Text(
-                                text = "Aa",
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                        }
-                        IconButton(onClick = { tocInitialTab = ContentsTab.CONTENTS; showToc = true }) {
-                            Icon(
-                                Icons.AutoMirrored.Outlined.List,
-                                contentDescription = stringResource(R.string.reader_contents),
-                            )
-                        }
-                        // The bar owns this corner while it is up, ribbon and
-                        // all, so it owns the bookmark with it. Next to the
-                        // corner, with only the overflow past it.
-                        IconButton(onClick = ::toggleBookmarkHere) {
-                            Icon(
-                                if (bookmarked) {
-                                    Icons.Filled.Bookmark
-                                } else {
-                                    Icons.Outlined.BookmarkBorder
-                                },
-                                contentDescription = stringResource(
-                                    if (bookmarked) {
-                                        R.string.reader_remove_bookmark
-                                    } else {
-                                        R.string.reader_add_bookmark
-                                    },
-                                ),
-                            )
-                        }
-                        IconButton(onClick = { sheet = ReaderSheet.MORE }) {
-                            Icon(
-                                Icons.Outlined.MoreVert,
-                                contentDescription = stringResource(R.string.more_options),
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = readingTheme.background,
-                        navigationIconContentColor = readingTheme.chromeForeground,
-                        actionIconContentColor = readingTheme.chromeForeground,
-                    ),
-                )
-                if (separateRow) {
-                    Surface(color = readingTheme.background, contentColor = readingTheme.chromeForeground) {
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                                .padding(start = 16.dp, end = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            bookTitle(Modifier.weight(1f))
-                            narrationButton()
-                        }
-                    }
-                }
-                ChromeEdgeFade(theme = readingTheme, solidAtTop = true)
-            }
-        }
+        )
 
         // Last inside the box, and so on top of everything in it: a note is
         // the thing the reader just asked for, and the page, the pills and
@@ -6657,181 +6544,83 @@ internal fun ReaderScreen(
                 )
             }
 
-        val definitionOverlay: @Composable () -> Unit = {
-            val query = defineWord
-            if (query != null) key(query) {
-                val appLanguage = LocalConfiguration.current.locales[0].toLanguageTag()
-                val defaultDefinitionLanguage = query.language ?: publication.metadata.languages.firstOrNull()
-                var selectedDefinitionLanguage by rememberSaveable(query) { mutableStateOf<String?>(null) }
-                val definitionLanguage = selectedDefinitionLanguage ?: defaultDefinitionLanguage
-                val vocabularyLookup = remember(query, definitionLanguage, vocabularySource) {
-                    VocabularyLookup(
-                        word = query.word,
-                        language = vocabularyLanguage(definitionLanguage),
-                        occurrence = vocabularySource?.takeIf { it.first === query }?.second,
-                    )
-                }
-                DefinitionSheet(
-                    word = query.word,
-                    vocabularyAction = { definition, translationLanguage ->
-                        VocabularyLookupAction(vocabulary, vocabularyLookup, autoSaveVocabularyNow, definition, translationLanguage)
-                    },
-                    fallbackWords = DefinitionQuery(query.word, definitionLanguage).fallbackWords(),
-                    languages = remember(definitionLanguage, selectedDefinitionLanguage != null) {
-                        definitionLookupLanguages(definitionLanguage, selectedDefinitionLanguage != null)
-                    },
-                    strictLanguage = selectedDefinitionLanguage != null,
-                    onLanguageSelected = {
-                        selectedDefinitionLanguage = resolveSelectedDefinitionLanguage(defaultDefinitionLanguage, it)
-                    },
-                    bookLanguage = definitionLanguage,
-                    enabled = dictionary.enabled,
-                    baseUrl = dictionary.baseUrl,
-                    altLanguage = remember(definitionLanguage, dictionary.altLanguage, appLanguage) {
-                        altLanguageFor(dictionary.altLanguage, definitionLanguage, appLanguage)
-                    },
-                    onEnable = onEnableDictionary,
-                    onOpenInDictionaryApp = {
-                        context.lookUpExternally(it, dictionary.baseUrl)
-                        defineWord = null
-                        if (automaticSelection != null) dismissSelection()
-                    },
-                    onOpenInBrowser = { term, site ->
-                        context.openDictionaryEntry(term, site)
-                        defineWord = null
-                        if (automaticSelection != null) dismissSelection()
-                    },
-                    onLookupSuggestion = { word, language ->
-                        if (automaticSelection != null) dismissSelection()
-                        defineWord = DefinitionQuery(word, language ?: query.language)
-                    },
-                    selectedDefinitionActions = { text, language ->
-                        val focus = LocalFocusManager.current
-                        val nextQuery = definitionQuery(text, null, language, useDisplayedText = false)
-                        fun closeCard() {
-                            defineWord = null
-                            if (automaticSelection != null) dismissSelection()
-                        }
-                        val title = publication.metadata.title
-                        val authors = publication.metadata.authors.map { it.name }
-                        SheetSelectionActionBar(
-                            actions = SelectionActions(
-                                layout = selectionActionLayout,
-                                annotate = false,
-                                onHighlight = {},
-                                onNote = {
-                                    closeCard()
-                                    bookNoteEditor = BookNoteEditor(existing = null, initialNote = text)
-                                },
-                                noteLabel = R.string.annotation_book_note_title,
-                                onLookUp = {
-                                    if (nextQuery == query) focus.clearFocus()
-                                    if (automaticSelection != null) dismissSelection()
-                                    defineWord = nextQuery
-                                },
-                                onSearch = { closeCard(); searchFor = text },
-                                onShare = { closeCard(); context.shareText(text, title) },
-                                onCopy = { closeCard(); context.copySelection(text) },
-                                onOpenWith = if (processAvailable) ({
-                                    closeCard()
-                                    context.launchSelectionIntent(processTextIntent(text), chooser = true)
-                                }) else null,
-                                onWebSearch = if (webSearchAvailable) ({
-                                    closeCard()
-                                    context.launchSelectionIntent(webSearchIntent(text))
-                                }) else null,
-                                onWebsite = { entry ->
-                                    val book = SelectionBookContext(title = title, authors = authors, isbn = isbnOf(publication.metadata.identifier))
-                                    val request = if (entry.action.asksAi) context.askAiPrompt(text, language, book) else text
-                                    selectionWebsiteIntent(entry, request, language, book)?.let { context.launchSelectionIntent(it) }
-                                    closeCard()
-                                },
-                                onTranslate = if (translate.isAvailable && translateReady) ({
-                                    closeCard()
-                                    dictionaryTranslation = DefinitionQuery(text, language)
-                                }) else null,
-                                translateLabel = translateLabel,
-                            ),
-                            activeTint = null,
-                            palette = highlightPalette,
-                            lookUp = nextQuery != null,
-                        )
-                    },
-                    selectionActions = automaticSelection?.let { active ->
-                        {
-                            val actions = remember(active, dictionary, translateReady, translateLabel, pageTranslated, companion, selectionActionLayout, processAvailable, webSearchAvailable) {
-                                selectionActionsFor(active, inSheet = true)
-                            }
-                            SheetSelectionActionBar(
-                                actions = actions,
-                                activeTint = null,
-                                palette = highlightPalette,
-                            )
-                        }
-                    },
-                    onSelectText = automaticSelection?.let { active ->
-                        {
-                            val nav = navigatorNow
-                            val retained = retainedDictionarySelection
-                            val translatedAt = pageTranslatedTurns
-                            val touchSerial = touch.serial
-                            lookupGesture.selectText()
-                            defineWord = null
-                            effectScope.launch {
-                                fun stillWanted(): Boolean = automaticSelection === active && navigatorNow === nav &&
-                                    translatedAt == pageTranslatedTurns && touch.serial == touchSerial
-                                fun abandonRestore() {
-                                    if (touch.serial != touchSerial) lookupGesture.clear()
-                                    if (automaticSelection === active) {
-                                        retained?.discard()
-                                        retainedDictionarySelection = null
-                                        automaticSelection = null
-                                    }
-                                }
-                                withFrameNanos { }
-                                withFrameNanos { }
-                                if (!stillWanted()) {
-                                    abandonRestore()
-                                    return@launch
-                                }
-                                val restored = nav != null && retained?.restore(nav, ::stillWanted) == true
-                                if (!stillWanted()) {
-                                    abandonRestore()
-                                    return@launch
-                                }
-                                val current = if (restored) nav?.currentSelection() else null
-                                if (!stillWanted()) {
-                                    abandonRestore()
-                                    return@launch
-                                }
+        ReaderDefinitionOverlay(
+            query = defineWord,
+            publication = publication,
+            vocabularySource = vocabularySource,
+            vocabulary = vocabulary,
+            autoSaveVocabularyNow = autoSaveVocabularyNow,
+            dictionary = dictionary,
+            onEnableDictionary = onEnableDictionary,
+            automaticSelection = automaticSelection,
+            dismissSelection = ::dismissSelection,
+            selectionActionLayout = selectionActionLayout,
+            highlightPalette = highlightPalette,
+            translate = translate,
+            translateReady = translateReady,
+            translateLabel = translateLabel,
+            processAvailable = processAvailable,
+            webSearchAvailable = webSearchAvailable,
+            onSelectInSheetActions = { active -> selectionActionsFor(active, inSheet = true) },
+            onSelectTextFromDefinition = automaticSelection?.let { active ->
+                {
+                    val nav = navigatorNow
+                    val retained = retainedDictionarySelection
+                    val translatedAt = pageTranslatedTurns
+                    val touchSerial = touch.serial
+                    lookupGesture.selectText()
+                    defineWord = null
+                    effectScope.launch {
+                        fun stillWanted(): Boolean = automaticSelection === active && navigatorNow === nav &&
+                            translatedAt == pageTranslatedTurns && touch.serial == touchSerial
+                        fun abandonRestore() {
+                            if (touch.serial != touchSerial) lookupGesture.clear()
+                            if (automaticSelection === active) {
                                 retained?.discard()
                                 retainedDictionarySelection = null
                                 automaticSelection = null
-                                if (current != null) {
-                                    selection = ActiveSelection(
-                                        current.locator,
-                                        current.rect,
-                                    )
-                                } else {
-                                    dismissSelection()
-                                }
                             }
                         }
-                    },
-                    onDismiss = {
-                        defineWord = null
-                        if (automaticSelection != null) dismissSelection()
-                    },
-                    onOpenSelectionToolbar = {
-                        defineWord = null
-                        if (automaticSelection != null) dismissSelection()
-                        sheet = ReaderSheet.SELECTION_TOOLBAR
-                    },
-                )
-            }
-
-        }
-        definitionOverlay()
+                        withFrameNanos { }
+                        withFrameNanos { }
+                        if (!stillWanted()) {
+                            abandonRestore()
+                            return@launch
+                        }
+                        val restored = nav != null && retained?.restore(nav, ::stillWanted) == true
+                        if (!stillWanted()) {
+                            abandonRestore()
+                            return@launch
+                        }
+                        val current = if (restored) nav?.currentSelection() else null
+                        if (!stillWanted()) {
+                            abandonRestore()
+                            return@launch
+                        }
+                        retained?.discard()
+                        retainedDictionarySelection = null
+                        automaticSelection = null
+                        if (current != null) {
+                            selection = ActiveSelection(
+                                current.locator,
+                                current.rect,
+                            )
+                        } else {
+                            dismissSelection()
+                        }
+                    }
+                }
+            },
+            onSetDefineWord = { defineWord = it },
+            onNewBookNote = { text -> bookNoteEditor = BookNoteEditor(existing = null, initialNote = text) },
+            onSearchFor = { searchFor = it },
+            onDictionaryTranslation = { dictionaryTranslation = it },
+            onOpenSelectionToolbar = {
+                defineWord = null
+                if (automaticSelection != null) dismissSelection()
+                sheet = ReaderSheet.SELECTION_TOOLBAR
+            },
+        )
 
         companion?.let { CompanionPanelHost(it, navigatorNow, ::go, effectScope, onProgressAction) }
 
@@ -7075,60 +6864,49 @@ internal fun ReaderScreen(
         val sidePane = resolveReaderSidePane(windowWidth().value, foldPosture, LocalDensity.current.density)
 
         searchFor?.let { initial ->
-            val closeSearch = {
-                searchFor = null
-                searchHit = null
-                onSearchAction.clear()
-            }
-            val searchContent: @Composable () -> Unit = {
-                SearchScreen(
-                    state = searchState,
-                    theme = readingTheme,
-                    initialQuery = initial,
-                    onSearch = onSearchAction.search,
-                    onHitSelected = { hit ->
-                        // Closed even as a side pane: it sits over the page,
-                        // and the hit could land underneath it.
-                        val origin = navigatorNow?.currentLocator?.value
-                        searchFor = null
-                        searchHit = hit
-                        chromeVisible = false
-                        onProgressAction.onJump()
-                        navigateLater(hit, NavigatorPositionEvent.LOCAL_JUMP, recordJumpOrigin = origin)
-                    },
-                    onClose = closeSearch,
-                    sidePane = sidePane.enabled,
-                    onCodex = if ((codexEnabled || storyAvailable) && companion != null) {
-                        { query ->
-                            searchFor = null
-                            searchHit = null
-                            onSearchAction.clear()
-                            val lookups = companion
-                            val nav = navigatorNow
-                            if (nav != null) effectScope.launch {
-                                val peekOrigin = lookups.peek.value?.origin
-                                val origin = peekOrigin
-                                    ?: if (effectiveScrollingNow) scrolledPlace(nav) else capture(nav, nav.currentLocator.value)
-                                if (origin != null && navigatorNow === nav) {
-                                    lookups.close()
-                                    val translated = peekOrigin != null || pageTranslated
-                                    // Without the scan there is nothing to search; the name gets its profile page instead.
-                                    if (!codexEnabled && query.isNotBlank()) {
-                                        lookups.codex.openCharacter(origin, translated, query, CharacterPane.PROFILE)
-                                    } else {
-                                        lookups.codex.open(origin, translated, query.takeIf { it.isNotBlank() })
-                                    }
-                                }
+            ReaderSearchOverlay(
+                initialQuery = initial,
+                searchState = searchState,
+                theme = readingTheme,
+                sidePane = sidePane,
+                codexEnabled = codexEnabled,
+                storyAvailable = storyAvailable,
+                companion = companion,
+                onSearch = onSearchAction.search,
+                onClear = {
+                    searchFor = null
+                    searchHit = null
+                    onSearchAction.clear()
+                },
+                onHitSelected = { hit ->
+                    val origin = navigatorNow?.currentLocator?.value
+                    searchFor = null
+                    searchHit = hit
+                    chromeVisible = false
+                    onProgressAction.onJump()
+                    navigateLater(hit, NavigatorPositionEvent.LOCAL_JUMP, recordJumpOrigin = origin)
+                },
+                onCodexOpen = { query ->
+                    searchFor = null
+                    searchHit = null
+                    onSearchAction.clear()
+                    val lookups = companion
+                    val nav = navigatorNow
+                    if (lookups != null && nav != null) effectScope.launch {
+                        val peekOrigin = lookups.peek.value?.origin
+                        val origin = peekOrigin
+                            ?: if (effectiveScrollingNow) scrolledPlace(nav) else capture(nav, nav.currentLocator.value)
+                        if (origin != null && navigatorNow === nav) {
+                            lookups.close()
+                            val translated = peekOrigin != null || pageTranslated
+                            if (!codexEnabled && query.isNotBlank()) {
+                                lookups.codex.openCharacter(origin, translated, query, CharacterPane.PROFILE)
+                            } else {
+                                lookups.codex.open(origin, translated, query.takeIf { it.isNotBlank() })
                             }
                         }
-                    } else null,
-                )
-            }
-            ReaderAdaptivePane(
-                sidePane = sidePane,
-                theme = readingTheme,
-                onDismiss = closeSearch,
-                content = searchContent,
+                    }
+                },
             )
         }
 
@@ -8592,6 +8370,323 @@ private fun ReaderTocOverlay(
                 effectiveReferenceBookmarkId = effectiveReferenceBookmarkId,
                 onTogglePinBookmark = onTogglePinBookmark,
                 onOpenPlace = onOpenPlace,
+            )
+        },
+    )
+}
+
+@Composable
+private fun ReaderTopChromeOverlay(
+    chromeTransition: MutableTransitionState<Boolean>,
+    eInk: Boolean,
+    hasAudio: Boolean,
+    chooseNarration: (() -> Unit)?,
+    bookTitleText: String,
+    readingTheme: ReaderTheme,
+    bookmarked: Boolean,
+    onBack: () -> Unit,
+    onStopAudio: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenTypography: () -> Unit,
+    onOpenContents: () -> Unit,
+    onToggleBookmark: () -> Unit,
+    onOpenMore: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val chromeEnter = if (eInk) {
+        EnterTransition.None
+    } else {
+        slideInVertically(tween(CHROME_ANIM_MS)) { -it } + fadeIn(tween(CHROME_ANIM_MS))
+    }
+    val chromeExit = if (eInk) {
+        ExitTransition.None
+    } else {
+        slideOutVertically(tween(CHROME_ANIM_MS)) { -it } + fadeOut(tween(CHROME_ANIM_MS))
+    }
+    AnimatedVisibility(
+        visibleState = chromeTransition,
+        enter = chromeEnter,
+        exit = chromeExit,
+        modifier = modifier,
+    ) {
+        Column {
+            val separateRow = (hasAudio || chooseNarration != null) && windowWidth() < 440.dp
+            val narrationButton: @Composable () -> Unit = {
+                if (hasAudio) {
+                    IconButton(onClick = onStopAudio) {
+                        Icon(Icons.AutoMirrored.Outlined.MenuBook, stringResource(R.string.audiobook_stop))
+                    }
+                } else if (chooseNarration != null) {
+                    IconButton(onClick = chooseNarration) {
+                        Icon(Icons.Outlined.Headphones, stringResource(R.string.audiobook_choose))
+                    }
+                }
+            }
+            val bookTitle: @Composable (Modifier) -> Unit = { titleModifier ->
+                Text(
+                    text = bookTitleText,
+                    modifier = titleModifier,
+                    color = readingTheme.chromeForeground,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            TopAppBar(
+                title = { if (!separateRow) bookTitle(Modifier) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.reader_back),
+                        )
+                    }
+                },
+                actions = {
+                    if (!separateRow) narrationButton()
+                    IconButton(onClick = onOpenSearch) {
+                        Icon(
+                            Icons.Outlined.Search,
+                            contentDescription = stringResource(R.string.reader_search),
+                        )
+                    }
+                    val typographyLabel = stringResource(R.string.reader_typography)
+                    IconButton(
+                        onClick = onOpenTypography,
+                        modifier = Modifier.semantics {
+                            contentDescription = typographyLabel
+                        },
+                    ) {
+                        Text(
+                            text = "Aa",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                    IconButton(onClick = onOpenContents) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.List,
+                            contentDescription = stringResource(R.string.reader_contents),
+                        )
+                    }
+                    IconButton(onClick = onToggleBookmark) {
+                        Icon(
+                            if (bookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                            contentDescription = stringResource(
+                                if (bookmarked) R.string.reader_remove_bookmark else R.string.reader_add_bookmark,
+                            ),
+                        )
+                    }
+                    IconButton(onClick = onOpenMore) {
+                        Icon(
+                            Icons.Outlined.MoreVert,
+                            contentDescription = stringResource(R.string.more_options),
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = readingTheme.background,
+                    navigationIconContentColor = readingTheme.chromeForeground,
+                    actionIconContentColor = readingTheme.chromeForeground,
+                ),
+            )
+            if (separateRow) {
+                Surface(color = readingTheme.background, contentColor = readingTheme.chromeForeground) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                            .padding(start = 16.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        bookTitle(Modifier.weight(1f))
+                        narrationButton()
+                    }
+                }
+            }
+            ChromeEdgeFade(theme = readingTheme, solidAtTop = true)
+        }
+    }
+}
+
+@Composable
+private fun ReaderDefinitionOverlay(
+    query: DefinitionQuery?,
+    publication: Publication,
+    vocabularySource: Pair<DefinitionQuery, VocabularyOccurrence>?,
+    vocabulary: VocabularyRepository,
+    autoSaveVocabularyNow: Boolean,
+    dictionary: ReaderViewModel.DictionarySettings,
+    onEnableDictionary: () -> Unit,
+    automaticSelection: ActiveSelection?,
+    dismissSelection: () -> Unit,
+    selectionActionLayout: SelectionActionLayout,
+    highlightPalette: HighlightPalette,
+    translate: TranslateFeature,
+    translateReady: Boolean,
+    translateLabel: String,
+    processAvailable: Boolean,
+    webSearchAvailable: Boolean,
+    onSelectInSheetActions: (ActiveSelection) -> SelectionActions,
+    onSelectTextFromDefinition: (() -> Unit)?,
+    onSetDefineWord: (DefinitionQuery?) -> Unit,
+    onNewBookNote: (String) -> Unit,
+    onSearchFor: (String) -> Unit,
+    onDictionaryTranslation: (DefinitionQuery) -> Unit,
+    onOpenSelectionToolbar: () -> Unit,
+) {
+    if (query == null) return
+    val context = LocalContext.current
+    key(query) {
+        val appLanguage = LocalConfiguration.current.locales[0].toLanguageTag()
+        val defaultDefinitionLanguage = query.language ?: publication.metadata.languages.firstOrNull()
+        var selectedDefinitionLanguage by rememberSaveable(query) { mutableStateOf<String?>(null) }
+        val definitionLanguage = selectedDefinitionLanguage ?: defaultDefinitionLanguage
+        val vocabularyLookup = remember(query, definitionLanguage, vocabularySource) {
+            VocabularyLookup(
+                word = query.word,
+                language = vocabularyLanguage(definitionLanguage),
+                occurrence = vocabularySource?.takeIf { it.first === query }?.second,
+            )
+        }
+        DefinitionSheet(
+            word = query.word,
+            vocabularyAction = { definition, translationLanguage ->
+                VocabularyLookupAction(vocabulary, vocabularyLookup, autoSaveVocabularyNow, definition, translationLanguage)
+            },
+            fallbackWords = DefinitionQuery(query.word, definitionLanguage).fallbackWords(),
+            languages = remember(definitionLanguage, selectedDefinitionLanguage != null) {
+                definitionLookupLanguages(definitionLanguage, selectedDefinitionLanguage != null)
+            },
+            strictLanguage = selectedDefinitionLanguage != null,
+            onLanguageSelected = {
+                selectedDefinitionLanguage = resolveSelectedDefinitionLanguage(defaultDefinitionLanguage, it)
+            },
+            bookLanguage = definitionLanguage,
+            enabled = dictionary.enabled,
+            baseUrl = dictionary.baseUrl,
+            altLanguage = remember(definitionLanguage, dictionary.altLanguage, appLanguage) {
+                altLanguageFor(dictionary.altLanguage, definitionLanguage, appLanguage)
+            },
+            onEnable = onEnableDictionary,
+            onOpenInDictionaryApp = {
+                context.lookUpExternally(it, dictionary.baseUrl)
+                onSetDefineWord(null)
+                if (automaticSelection != null) dismissSelection()
+            },
+            onOpenInBrowser = { term, site ->
+                context.openDictionaryEntry(term, site)
+                onSetDefineWord(null)
+                if (automaticSelection != null) dismissSelection()
+            },
+            onLookupSuggestion = { word, language ->
+                if (automaticSelection != null) dismissSelection()
+                onSetDefineWord(DefinitionQuery(word, language ?: query.language))
+            },
+            selectedDefinitionActions = { text, language ->
+                val focus = LocalFocusManager.current
+                val nextQuery = definitionQuery(text, null, language, useDisplayedText = false)
+                fun closeCard() {
+                    onSetDefineWord(null)
+                    if (automaticSelection != null) dismissSelection()
+                }
+                val title = publication.metadata.title
+                val authors = publication.metadata.authors.map { it.name }
+                SheetSelectionActionBar(
+                    actions = SelectionActions(
+                        layout = selectionActionLayout,
+                        annotate = false,
+                        onHighlight = {},
+                        onNote = {
+                            closeCard()
+                            onNewBookNote(text)
+                        },
+                        noteLabel = R.string.annotation_book_note_title,
+                        onLookUp = {
+                            if (nextQuery == query) focus.clearFocus()
+                            if (automaticSelection != null) dismissSelection()
+                            onSetDefineWord(nextQuery)
+                        },
+                        onSearch = { closeCard(); onSearchFor(text) },
+                        onShare = { closeCard(); context.shareText(text, title) },
+                        onCopy = { closeCard(); context.copySelection(text) },
+                        onOpenWith = if (processAvailable) ({
+                            closeCard()
+                            context.launchSelectionIntent(processTextIntent(text), chooser = true)
+                        }) else null,
+                        onWebSearch = if (webSearchAvailable) ({
+                            closeCard()
+                            context.launchSelectionIntent(webSearchIntent(text))
+                        }) else null,
+                        onWebsite = { entry ->
+                            val book = SelectionBookContext(title = title, authors = authors, isbn = isbnOf(publication.metadata.identifier))
+                            val request = if (entry.action.asksAi) context.askAiPrompt(text, language, book) else text
+                            selectionWebsiteIntent(entry, request, language, book)?.let { context.launchSelectionIntent(it) }
+                            closeCard()
+                        },
+                        onTranslate = if (translate.isAvailable && translateReady) ({
+                            closeCard()
+                            onDictionaryTranslation(DefinitionQuery(text, language))
+                        }) else null,
+                        translateLabel = translateLabel,
+                    ),
+                    activeTint = null,
+                    palette = highlightPalette,
+                    lookUp = nextQuery != null,
+                )
+            },
+            selectionActions = automaticSelection?.let { active ->
+                {
+                    val actions = remember(active, dictionary, translateReady, translateLabel, selectionActionLayout, processAvailable, webSearchAvailable) {
+                        onSelectInSheetActions(active)
+                    }
+                    SheetSelectionActionBar(
+                        actions = actions,
+                        activeTint = null,
+                        palette = highlightPalette,
+                    )
+                }
+            },
+            onSelectText = onSelectTextFromDefinition,
+            onDismiss = {
+                onSetDefineWord(null)
+                if (automaticSelection != null) dismissSelection()
+            },
+            onOpenSelectionToolbar = onOpenSelectionToolbar,
+        )
+    }
+}
+
+@Composable
+private fun ReaderSearchOverlay(
+    initialQuery: String,
+    searchState: ReaderViewModel.SearchState,
+    theme: ReaderTheme,
+    sidePane: ReaderSidePaneMetrics,
+    codexEnabled: Boolean,
+    storyAvailable: Boolean,
+    companion: ReaderCompanion?,
+    onSearch: (String) -> Unit,
+    onClear: () -> Unit,
+    onHitSelected: (Locator) -> Unit,
+    onCodexOpen: (String) -> Unit,
+) {
+    ReaderAdaptivePane(
+        sidePane = sidePane,
+        theme = theme,
+        onDismiss = onClear,
+        content = {
+            SearchScreen(
+                state = searchState,
+                theme = theme,
+                initialQuery = initialQuery,
+                onSearch = onSearch,
+                onHitSelected = onHitSelected,
+                onClose = onClear,
+                sidePane = sidePane.enabled,
+                onCodex = if ((codexEnabled || storyAvailable) && companion != null) {
+                    onCodexOpen
+                } else {
+                    null
+                },
             )
         },
     )
