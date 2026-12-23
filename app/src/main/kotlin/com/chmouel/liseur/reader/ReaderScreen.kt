@@ -5054,82 +5054,41 @@ internal fun ReaderScreen(
                 }
             },
         ).dp
-        key(columnMode, scrollMode, fontKey) {
-            // Derived, not measured: the reservation must exist before
-            // the page lays out, or the last line is cut in half. The
-            // line height is the very style the footer draws with, and
-            // toDp() owns the sp-to-dp conversion so nonlinear font
-            // scaling is honoured. A footer switched off reserves only
-            // the page's own 12dp margin, same as the top edge — the
-            // footer band goes back to the text, and the one reflow
-            // that costs is the settings change itself.
-            //
-            // A vertical-text book draws no footer either, but it keeps
-            // the band: whether the text is vertical is only known once
-            // the navigator has read the publication, and taking the
-            // band back then would reflow the book under the reader on
-            // open. An unused 38dp is the cheaper of the two.
-            AndroidFragment<EpubNavigatorFragment>(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(bottom = appliedPlayerReserve)
-                    .then(behindViewer)
-                    .then(
-                        if (paddingMargins == null) {
-                            Modifier.windowInsetsPadding(
-                                WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal),
-                            )
-                        } else {
-                            val topMarginDp = paddingMargins.first.dp
-                            val bottomMarginDp = paddingMargins.second.dp
-                            Modifier
-                                .windowInsetsPadding(WindowInsets.displayCutout)
-                                .padding(
-                                    top = topMarginDp,
-                                    bottom = if (footerShowing && appliedPlayerReserve == 0.dp) {
-                                        maxOf(footerReserve, bottomMarginDp)
-                                    } else {
-                                        bottomMarginDp
-                                    },
-                                )
-                        },
-                    )
-                    .motionEventSpy { selectionDrag?.touch(it) },
-            ) { fragment ->
+        ReaderNavigatorHost(
+            columnMode = columnMode,
+            scrollMode = scrollMode,
+            fontKey = fontKey,
+            appliedPlayerReserve = appliedPlayerReserve,
+            behindViewer = behindViewer,
+            paddingMargins = paddingMargins,
+            footerShowing = footerShowing,
+            footerReserve = footerReserve,
+            onSelectionDragTouch = { selectionDrag?.touch(it) },
+            onFragmentBuilt = { fragment ->
                 builtNavigator.value = fragment
                 fragment.view?.let(::consumeInsetsForReadium)
-            }
-        }
+            },
+        )
 
         if (showingEnd) {
-            Box(Modifier.fillMaxSize().then(behindViewer)) {
-                Endpaper(
-                    title = publication.metadata.title.orEmpty(),
-                    author = displayAuthors
-                        .joinToString(", ")
-                        .ifBlank { null },
-                    theme = readingTheme,
-                    finished = continuation?.finished,
-                    timeSpentMs = continuation?.timeSpentMs,
-                    seriesName = continuation?.seriesName,
-                    finishedVolume = continuation?.finishedVolume,
-                    next = continuation?.next,
-                    missingIndex = continuation?.missingIndex,
-                    noNextInLibrary = continuation?.noNextInLibrary == true,
-                    seriesCompletion = continuation?.seriesCompletion,
-                    rtl = endpaperRtl,
-                    tapLayout = tapLayout,
-                    onTurnBack = {
-                        showingEnd = false
-                        onLeftEndpaper()
-                    },
-                    onLibrary = {
-                        onLeftEndpaper()
-                        onBack()
-                    },
-                    onOpenNext = onContinueNext,
-                )
-            }
+            ReaderEndpaperOverlay(
+                title = publication.metadata.title.orEmpty(),
+                author = displayAuthors.joinToString(", ").ifBlank { null },
+                theme = readingTheme,
+                continuation = continuation,
+                endpaperRtl = endpaperRtl,
+                tapLayout = tapLayout,
+                behindViewer = behindViewer,
+                onTurnBack = {
+                    showingEnd = false
+                    onLeftEndpaper()
+                },
+                onLibrary = {
+                    onLeftEndpaper()
+                    onBack()
+                },
+                onOpenNext = onContinueNext,
+            )
         }
 
         // PixelCopy captures the inset publication view. Keep its exact
@@ -5214,35 +5173,16 @@ internal fun ReaderScreen(
             }.distinctUntilChanged()
         }.collectAsStateWithLifecycle(emptySet())
         if (!showingEnd && !chromeVisible && shownTranslation != null) {
-            Row(
-                verticalAlignment = Alignment.Top,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .then(behindViewer)
-                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                    .padding(start = 12.dp)
-                    .onGloballyPositioned { coords ->
-                        val pos = coords.positionInWindow()
-                        val left = pos.x - boxInWindow.x
-                        val top = pos.y - boxInWindow.y
-                        translatedBadgeRect = CornerRect(
-                            left = left,
-                            top = top,
-                            right = left + coords.size.width.toFloat(),
-                            bottom = top + coords.size.height.toFloat(),
-                        )
-                    },
-            ) {
-                pageTranslation?.let { run ->
-                    TranslatedPageMark(
-                        source = run.translator.source,
-                        target = run.translator.target,
-                        theme = readingTheme,
-                        onClick = { chromeVisible = true },
-                    )
-                }
-                translate.PageCredit(translationsBy, readingTheme, Modifier.padding(top = 10.dp))
-            }
+            ReaderTranslatedCreditOverlay(
+                pageTranslation = pageTranslation,
+                translationsBy = translationsBy,
+                translate = translate,
+                readingTheme = readingTheme,
+                boxInWindow = boxInWindow,
+                onChromeVisible = { chromeVisible = true },
+                onBadgeRect = { translatedBadgeRect = it },
+                modifier = Modifier.align(Alignment.TopStart).then(behindViewer),
+            )
         }
 
         val extensionPill: @Composable (Modifier) -> Unit = { modifier ->
@@ -5283,142 +5223,84 @@ internal fun ReaderScreen(
         val scrubberShown = !showingEnd && !focusReadingActive && chromeVisible && progress != null &&
             (listening == null || (presentation?.collapsed != false && effectivePlayerHeight >= READ_ALOUD_SCRUBBER_MIN_HEIGHT))
         val tabletopBottomModifier = tabletopBottomModifier(foldPosture)
-        Column(
-            Modifier
+        ReaderBottomChromeColumn(
+            modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .then(tabletopBottomModifier)
                 .then(behindViewer),
-        ) {
-            if (!showingEnd) {
-                companionPeek?.let { peek ->
-                    CompanionPeekBar(
-                        theme = readingTheme,
-                        returning = peek.phase == SourcePeek.Phase.RETURNING,
-                        onReturn = returnToAsking,
-                        onShow = codexPanel?.let { { companion?.codex?.reveal() } },
-                        modifier = Modifier.align(Alignment.CenterHorizontally),
-                    )
-                }
-                if (!extensionAtTop || chromeVisible) extensionPill(Modifier.align(Alignment.CenterHorizontally))
-                jumpBack?.takeIf { extending == null }?.let { target ->
-                    JumpBackPill(
-                        position = target.position,
-                        fromSync = target.fromSync,
-                        excerpt = target.excerpt,
-                        remoteAt = target.remoteAt,
-                        confidence = target.confidence,
-                        resumePosition = target.resumePosition,
-                        theme = readingTheme,
-                        onJumpBack = { goBack(target) },
-                        onDismiss = onProgressAction.dismissJumpBack,
-                    )
-                }
-                // The way back outranks the way forward: a jump that just
-                // happened is the fresher offer, and two pills is a quiz.
-                if (jumpBack == null && extending == null) {
-                    catchUp?.let { offer ->
-                        CatchUpPill(
-                            position = offer.position,
-                            excerpt = offer.excerpt,
-                            remoteAt = offer.remoteAt,
-                            confidence = offer.confidence,
-                            theme = readingTheme,
-                            onCatchUp = {
-                                // Taking the other device's place is the
-                                // reader's newest choice; the page it sends
-                                // them to counts as the app's own move.
-                                returnRequested = false
-                                effectScope.launch {
-                                    if (onProgressAction.prepareCatchUp()) {
-                                        onProgressAction.acceptCatchUp(offer)
-                                    }
-                                }
-                            },
-                            onDismiss = onProgressAction.dismissCatchUp,
-                        )
+            showingEnd = showingEnd,
+            focusReadingActive = focusReadingActive,
+            listening = listening != null,
+            scrubberShown = scrubberShown,
+            companionPeek = companionPeek,
+            onReturnToAsking = returnToAsking,
+            onRevealCodex = codexPanel?.let { { companion?.codex?.reveal() } },
+            extensionAtTop = extensionAtTop,
+            chromeVisible = chromeVisible,
+            extensionPill = extensionPill,
+            extending = extending != null,
+            jumpBack = jumpBack,
+            onJumpBack = goBack,
+            onDismissJumpBack = onProgressAction.dismissJumpBack,
+            catchUp = catchUp,
+            onCatchUp = { offer ->
+                returnRequested = false
+                effectScope.launch {
+                    if (onProgressAction.prepareCatchUp()) {
+                        onProgressAction.acceptCatchUp(offer)
                     }
                 }
-                pageTranslation?.let { run ->
-                    val state by run.state.collectAsStateWithLifecycle()
-                    translate.PageBar(
-                        translator = run.translator,
-                        state = state,
-                        answeredBy = translationsBy,
-                        theme = readingTheme,
-                        controls = chromeVisible || translationResumedCue,
-                        onRetry = run::retry,
-                        onStop = ::stopTranslatingBook,
-                        onChange = ::changeTranslation,
-                        modifier = Modifier.align(Alignment.CenterHorizontally),
-                    )
-                } ?: run {
-                    // Stopped with the controls up: the words are still being put back.
-                    if (chromeVisible && restoringPageTranslation != null) {
-                        translate.PageCredit(translationsBy, readingTheme, Modifier.align(Alignment.CenterHorizontally))
-                    }
-                }
-            }
-            if (!focusReadingActive && (!showingEnd || listening != null)) {
-                player(
-                    Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
-                    Modifier.onSizeChanged { playerHeight = (it.height / density).dp },
-                )
-            }
-            if (!showingEnd) {
-                ReaderAutoScrollAndScrubber(
-                    autoScrollArmed = autoScrollArmed,
-                    effectiveScrolling = effectiveScrolling,
-                    autoScrollPaused = autoScrollPaused,
-                    chromeVisible = chromeVisible,
-                    autoScrollControlsLinger = autoScrollControlsLinger,
-                    blocked = jumpBack != null || catchUp != null,
-                    eInk = eInk,
-                    autoScrollSpeed = prefs.autoScrollSpeed,
-                    readingTheme = readingTheme,
-                    onPlay = {
-                        autoScrollPaused = false
-                        chromeVisible = false
-                        autoScrollControlsPoke += 1
-                    },
-                    onPause = {
-                        autoScrollPaused = true
-                        autoScrollControlsPoke += 1
-                        holdScrolledPlaceNow()
-                    },
-                    onSlower = {
-                        onPrefsAction.nudgeAutoScrollSpeed(-1)
-                        autoScrollControlsPoke += 1
-                    },
-                    onFaster = {
-                        onPrefsAction.nudgeAutoScrollSpeed(1)
-                        autoScrollControlsPoke += 1
-                    },
-                    onStop = {
-                        autoScrollArmed = false
-                        holdScrolledPlaceNow()
-                    },
-                    scrubberShown = scrubberShown,
-                    progress = progress,
-                    onProgressAction = onProgressAction,
-                    onSeekTarget = { target ->
-                        val jumpOrigin = navigatorNow?.currentLocator?.value
-                        onProgressAction.onJump()
-                        navigateLater(target, NavigatorPositionEvent.LOCAL_JUMP, recordJumpOrigin = jumpOrigin)
-                    },
-                    settlePlace = holdReaderScrolledPlace,
-                    onGoTo = { goToOpening = it },
-                    autoScrollModifier = Modifier.align(Alignment.CenterHorizontally),
-                )
-            }
-            // The panel's own paper covers the bar when the panel is
-            // there; this is the same lift for the times it is not.
-            if (!scrubberShown) {
-                Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
-            }
-        }
+            },
+            onDismissCatchUp = onProgressAction.dismissCatchUp,
+            pageTranslation = pageTranslation,
+            restoringPageTranslation = restoringPageTranslation != null,
+            translationsBy = translationsBy,
+            translate = translate,
+            translationResumedCue = translationResumedCue,
+            onStopTranslatingBook = ::stopTranslatingBook,
+            onChangeTranslation = ::changeTranslation,
+            player = player,
+            onPlayerHeightPx = { playerHeight = (it / density).dp },
+            autoScrollArmed = autoScrollArmed,
+            effectiveScrolling = effectiveScrolling,
+            autoScrollPaused = autoScrollPaused,
+            autoScrollControlsLinger = autoScrollControlsLinger,
+            eInk = eInk,
+            autoScrollSpeed = prefs.autoScrollSpeed,
+            readingTheme = readingTheme,
+            onPlayAutoScroll = {
+                autoScrollPaused = false
+                chromeVisible = false
+                autoScrollControlsPoke += 1
+            },
+            onPauseAutoScroll = {
+                autoScrollPaused = true
+                autoScrollControlsPoke += 1
+                holdScrolledPlaceNow()
+            },
+            onSlowerAutoScroll = {
+                onPrefsAction.nudgeAutoScrollSpeed(-1)
+                autoScrollControlsPoke += 1
+            },
+            onFasterAutoScroll = {
+                onPrefsAction.nudgeAutoScrollSpeed(1)
+                autoScrollControlsPoke += 1
+            },
+            onStopAutoScroll = {
+                autoScrollArmed = false
+                holdScrolledPlaceNow()
+            },
+            progress = progress,
+            onProgressAction = onProgressAction,
+            onSeekTarget = { target ->
+                val jumpOrigin = navigatorNow?.currentLocator?.value
+                onProgressAction.onJump()
+                navigateLater(target, NavigatorPositionEvent.LOCAL_JUMP, recordJumpOrigin = jumpOrigin)
+            },
+            settlePlace = holdReaderScrolledPlace,
+            onGoTo = { goToOpening = it },
+        )
 
         // The footer sits outside that column, on the screen's edge and
         // no inset at all, because it is the one piece of chrome drawn
@@ -5930,287 +5812,73 @@ internal fun ReaderScreen(
         active: ActiveSelection,
         inSheet: Boolean,
         smartActions: List<SmartSelectionAction> = emptyList(),
-    ): SelectionActions {
-        // The language is that of the text as shown, which on a translated
-        // page can still be the book's own. The sheet keeps the one its
-        // lookup resolved.
-        fun actOnShownText(withLanguage: Boolean, block: (String, String?) -> Unit) {
-            val sheetLanguage = defineWord?.language
-            effectScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                val nav = navigatorNow
-                val translatedAt = pageTranslatedTurns
-                val live = if (inSheet) active else liveSelection(active) ?: return@launch
-                if (navigatorNow !== nav || translatedAt != pageTranslatedTurns) return@launch
-                val text = selectionActionText(
-                    original = live.text,
-                    translated = pageTranslated,
-                    inSheet = inSheet,
-                    retainedText = retainedDictionarySelection?.displayedText,
-                    readDisplayedText = { nav?.let { TranslatedPages.selectedText(it) } },
-                )
-                val run = pageTranslation ?: restoringPageTranslation
-                val shownLanguage = when {
-                    !withLanguage || !pageTranslated -> null
-                    inSheet -> sheetLanguage
-                    nav == null || run == null || text == null -> run?.translator?.target
-                    selectionShowsTranslation(nav, run, live, text) == false -> run.translator.source
-                    else -> run.translator.target
-                }
-                val stillSelected = if (inSheet) automaticSelection === active else
-                    live === selection || live === tappedSelection
-                if (!stillSelected || navigatorNow !== nav || translatedAt != pageTranslatedTurns) return@launch
-                if (text == null) {
-                    Toast.makeText(context, R.string.selection_text_unavailable, Toast.LENGTH_SHORT).show()
-                    return@launch
-                }
-                if (inSheet) defineWord = null
-                block(text, if (withLanguage) selectionSearchLanguage(publication.metadata.languages, shownLanguage) else null)
-            }
-        }
-        fun actOnDisplayedText(block: (String) -> Unit) = actOnShownText(false) { text, _ -> block(text) }
-        fun act(block: (ActiveSelection) -> Unit) {
-            if (inSheet) {
-                defineWord = null
-                block(active)
-            } else {
-                effectScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    liveSelection(active)?.let(block)
-                }
-            }
-        }
-        return SelectionActions(
-            layout = selectionActionLayout,
-            onExtend = if (!inSheet && active.existing == null && reflowableText && !verticalText && !pageTranslated) {
-                { beginExtension(active) }
-            } else null,
-            onWebsite = { entry -> actOnShownText(withLanguage = true) { text, language ->
-                val here = progressFlow.value
-                val shownPage = footerPages(reflowableText, sectionScreens, here, bookScreens)
-                val book = SelectionBookContext(
-                    title = publication.metadata.title,
-                    authors = publication.metadata.authors.map { it.name },
-                    chapter = here?.chapterTitle ?: active.locator.title,
-                    progress = (active.locator.locations.totalProgression?.toFloat() ?: here?.totalProgression)
-                        ?.let { (it * 100).toInt().coerceIn(0, 100) },
-                    page = shownPage?.page,
-                    pages = shownPage?.pages,
-                    isbn = isbnOf(publication.metadata.identifier),
-                )
-                val query = if (entry.action.asksAi) context.askAiPrompt(text, language, book) else text
-                selectionWebsiteIntent(entry, query, language, book)?.let { context.launchSelectionIntent(it) }
-                dismissSelection()
-            } },
-            onSaveVocabulary = if (!inSheet && dictionary.target == DefinitionTarget.EXTERNAL_APP) {
-                { act { live -> lookUpSelection(live, saveVocabulary = true) } }
-            } else null,
-            onCopy = { actOnDisplayedText { text -> context.copySelection(text); dismissSelection() } },
-            onCitation = { actOnDisplayedText { text ->
-                context.copySelection(citationText(text, publication.metadata.title, publication.metadata.authors.map { it.name }))
-                dismissSelection()
-            } },
-            onOpenWith = if (processAvailable) ({ actOnDisplayedText { text ->
-                context.launchSelectionIntent(processTextIntent(text), chooser = true); dismissSelection()
-            } }) else null,
-            onWebSearch = if (webSearchAvailable) ({ actOnDisplayedText { text ->
-                context.launchSelectionIntent(webSearchIntent(text)); dismissSelection()
-            } }) else null,
-            onHighlight = { tint ->
-                act { live ->
-                    val nav = navigatorNow
-                    val opened = openedBookOrbit
-                    if (nav != null && opened != null && live.existing == null && !inSheet) {
-                        if (bookOrbitCaptureInFlight) return@act
-                        bookOrbitCaptureInFlight = true
-                        // Save the local mark first so it survives the reader
-                        // closing mid-capture, then read the live selection's
-                        // range CFI before the selection is dismissed and push
-                        // the mark to BookOrbit.
-                        val localId = onAnnotationAction.highlight(live.locator, tint, live.existing?.id)
-                        val madeFrom = live.text
-                        effectScope.launch {
-                            try {
-                                val captured = try {
-                                    BookOrbitSelectionCfi.capture(
-                                        nav, opened, checkBookOrbitContext, originalBookOrbitDocument,
-                                    )
-                                } catch (error: CancellationException) {
-                                    throw error
-                                } catch (error: Exception) {
-                                    Log.w("bookorbit-annotation", "selection capture failed", error)
-                                    null
-                                }
-                                if (captured != null && BookOrbitAnnotationCfi.sameText(captured.text, madeFrom)) {
-                                    onAnnotationAction.pushAnnotationToBookOrbit(
-                                        localId, captured.cfi, captured.text, tint.name, null, live.locator.title,
-                                    )
-                                } else if (captured != null) {
-                                    Log.w("bookorbit-annotation", "capture outran the selection it was for; not pushed")
-                                }
-                            } finally {
-                                bookOrbitCaptureInFlight = false
-                            }
-                            if (selection?.locator?.text?.highlight == madeFrom) dismissSelection()
-                        }
-                        return@act
+    ): SelectionActions = buildSelectionActions(
+        active = active,
+        inSheet = inSheet,
+        smartActions = smartActions,
+        context = context,
+        effectScope = effectScope,
+        publication = publication,
+        defineWordLanguageNow = { defineWord?.language },
+        onClearDefineWord = { defineWord = null },
+        navigatorNowProvider = { navigatorNow },
+        pageTranslatedNow = { pageTranslated },
+        pageTranslatedTurnsNow = { pageTranslatedTurns },
+        liveSelection = ::liveSelection,
+        retainedDisplayedTextNow = { retainedDictionarySelection?.displayedText },
+        pageTranslationNow = { pageTranslation },
+        restoringPageTranslationNow = { restoringPageTranslation },
+        selectionNow = { selection },
+        tappedSelectionNow = { tappedSelection },
+        automaticSelectionNow = { automaticSelection },
+        selectionActionLayout = selectionActionLayout,
+        reflowableText = reflowableText,
+        verticalText = verticalText,
+        dismissSelection = ::dismissSelection,
+        onBeginExtension = ::beginExtension,
+        progressFlow = progressFlow,
+        sectionScreens = sectionScreens,
+        bookScreens = bookScreens,
+        dictionary = dictionary,
+        onLookUpSelection = { live, saveVocab -> lookUpSelection(live, saveVocabulary = saveVocab) },
+        processAvailable = processAvailable,
+        webSearchAvailable = webSearchAvailable,
+        openedBookOrbit = openedBookOrbit,
+        checkBookOrbitContext = checkBookOrbitContext,
+        originalBookOrbitDocument = originalBookOrbitDocument,
+        isBookOrbitCaptureInFlight = { bookOrbitCaptureInFlight },
+        setBookOrbitCaptureInFlight = { bookOrbitCaptureInFlight = it },
+        onAnnotationAction = onAnnotationAction,
+        onSetNoteFor = { noteFor = it },
+        onSetSearchFor = { searchFor = it },
+        companion = companion,
+        onSetTranslatePassage = { translatePassage = it },
+        translate = translate,
+        translateReady = translateReady,
+        translateLabel = translateLabel,
+        onReadAloudFromSelection = readAloud
+            ?.takeIf { readAloudFeature.isAvailable && (readAloudConfigured || audioAction != null) }
+            ?.let { reading ->
+                { live ->
+                    val selectionWasTranslated = pageTranslated
+                    val nav = navigator
+                    val original = (pageTranslation ?: restoringPageTranslation)
+                        ?.let { TranslatedPages.original(it, live.locator) }
+                    suspend fun startingPoint(): Locator {
+                        val source = readAloudStartLocator(live.locator, original, selectionWasTranslated)
+                        if (original != null || nav == null) return source
+                        val spoken = SpokenPassage.startingPoint(nav, source)
+                        return if (selectionWasTranslated) capture(nav, spoken) else spoken
                     }
-                    onAnnotationAction.highlight(live.locator, tint, live.existing?.id)
-                    dismissSelection()
-                }
-            },
-            onNote = if (!pageTranslated) ({
-                act { live ->
-                    val nav = navigatorNow
-                    val opened = openedBookOrbit
-                    if (nav != null && opened != null && live.existing == null && !inSheet) {
-                        if (bookOrbitCaptureInFlight) return@act
-                        bookOrbitCaptureInFlight = true
-                        val madeFrom = live.text
-                        effectScope.launch {
-                            try {
-                                val captured = try {
-                                    BookOrbitSelectionCfi.capture(
-                                        nav, opened, checkBookOrbitContext, originalBookOrbitDocument,
-                                    )
-                                } catch (error: CancellationException) {
-                                    throw error
-                                } catch (error: Exception) {
-                                    Log.w("bookorbit-annotation", "selection capture failed", error)
-                                    null
-                                }
-                                val cfi = captured?.takeIf { BookOrbitAnnotationCfi.sameText(it.text, madeFrom) }?.cfi
-                                noteFor = live.copy(bookOrbitCfi = cfi)
-                            } finally {
-                                bookOrbitCaptureInFlight = false
-                            }
-                            if (selection?.locator?.text?.highlight == madeFrom) dismissSelection()
-                        }
-                        return@act
-                    }
-                    noteFor = live
-                    dismissSelection()
-                }
-            }) else null,
-            onSearch = {
-                act { live ->
-                    searchFor = live.text
-                    dismissSelection()
-                }
-            },
-            onCompanion = companion?.let { lookups ->
-                {
-                    act { live ->
-                        // Readium's locator does not say where in its file the
-                        // selection is; ask the page while the selection is live.
-                        val nav = navigator.takeIf { tappedSelection == null }
-                        val translated = pageTranslated
-                        val opened = openedBookOrbit
-                        effectScope.launch {
-                            val block = nav?.let { SelectionBlock.selector(it, live.locator.href.toString()) }
-                            // An answer saved from a fresh selection becomes a passage note, so
-                            // it needs the range CFI a mark made here would carry: read it now,
-                            // while the selection is still on the page.
-                            val cfi = if (nav != null && opened != null && live.existing == null &&
-                                !inSheet && !translated
-                            ) {
-                                try {
-                                    BookOrbitSelectionCfi.capture(
-                                        nav, opened, checkBookOrbitContext, originalBookOrbitDocument,
-                                    )
-                                } catch (error: CancellationException) {
-                                    throw error
-                                } catch (error: Exception) {
-                                    Log.w("bookorbit-annotation", "selection capture failed", error)
-                                    null
-                                }
-                            } else {
-                                null
-                            }
-                            if (nav != null && navigatorNow !== nav) return@launch
-                            if (live !== tappedSelection && live !== selection && live !== automaticSelection) {
-                                return@launch
-                            }
-                            if (pageTranslated != translated) return@launch
-                            lookups.open(
-                                live.text,
-                                SelectionBlock.place(live.locator, block),
-                                translated,
-                                NoteTarget(
-                                    live.locator,
-                                    live.existing?.id,
-                                    cfi?.takeIf { BookOrbitAnnotationCfi.sameText(it.text, live.text) }?.cfi,
-                                ),
-                            )
-                            dismissSelection()
-                        }
-                    }
-                }
-            },
-            onLookUp = { act { lookUpSelection(it) } },
-            onShare = {
-                act { live ->
-                    context.shareText(live.text, publication.metadata.title)
-                    dismissSelection()
-                }
-            },
-            onDelete = active.existing?.let { existing ->
-                {
-                    onAnnotationAction.remove(existing)
-                    dismissSelection()
-                }
-            },
-            onTranslate = if (translate.isAvailable && translateReady && !pageTranslated) {
-                {
-                    act { live ->
-                        (context.applicationContext as com.chmouel.liseur.LiseurApplication).container.usageReporting
-                            .capture(com.chmouel.liseur.insights.UsageEvent.TRANSLATION_REQUESTED)
-                        translatePassage = live
-                        dismissSelection()
-                    }
-                }
-            } else {
-                null
-            },
-            translateLabel = translateLabel,
-            onReadAloud = readAloud
-                ?.takeIf { readAloudFeature.isAvailable && (readAloudConfigured || audioAction != null) }
-                ?.let { reading ->
-                    {
-                        act { live ->
-                            val selectionWasTranslated = pageTranslated
-                            val nav = navigator
-                            // Translated words are not in the book; read from the sentence they translate.
-                            val original = (pageTranslation ?: restoringPageTranslation)
-                                ?.let { TranslatedPages.original(it, live.locator) }
-                            suspend fun startingPoint(): Locator {
-                                val source = readAloudStartLocator(live.locator, original, selectionWasTranslated)
-                                if (original != null || nav == null) return source
-                                val spoken = SpokenPassage.startingPoint(nav, source)
-                                return if (selectionWasTranslated) capture(nav, spoken) else spoken
-                            }
-                            fun speak() {
-                                effectScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                    startReadAloudFromHere(reading, startingPoint = ::startingPoint)
-                                }
-                            }
-                            narrate(::dismissSelection, ::speak)
-                        }
-                    }
-                },
-            annotate = !pageTranslated,
-            // The actions were classified from the selection as it was;
-            // a handle dragged since then makes them about other words.
-            smartActions = smartActions.map { action ->
-                action.copy(
-                    onInvoke = {
+                    fun speak() {
                         effectScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            val live = liveSelection(active, strict = true) ?: return@launch
-                            if (live.text.trim() == action.text) action.onInvoke()
+                            startReadAloudFromHere(reading, startingPoint = ::startingPoint)
                         }
-                    },
-                )
+                    }
+                    narrate(::dismissSelection, ::speak)
+                }
             },
-        )
-    }
+    )
 
     DisposableEffect(Unit) {
         onDispose { retainedDictionarySelection?.discard() }
@@ -8800,4 +8468,596 @@ private fun ReaderFootnoteOverlay(
             onDismiss = onDismiss,
         )
     }
+}
+
+@Composable
+private fun ReaderNavigatorHost(
+    columnMode: ColumnMode,
+    scrollMode: Boolean,
+    fontKey: String,
+    appliedPlayerReserve: Dp,
+    behindViewer: Modifier,
+    paddingMargins: Pair<Int, Int>?,
+    footerShowing: Boolean,
+    footerReserve: Dp,
+    onSelectionDragTouch: (android.view.MotionEvent) -> Unit,
+    onFragmentBuilt: (EpubNavigatorFragment) -> Unit,
+) {
+    key(columnMode, scrollMode, fontKey) {
+        AndroidFragment<EpubNavigatorFragment>(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = appliedPlayerReserve)
+                .then(behindViewer)
+                .then(
+                    if (paddingMargins == null) {
+                        Modifier.windowInsetsPadding(
+                            WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal),
+                        )
+                    } else {
+                        val topMarginDp = paddingMargins.first.dp
+                        val bottomMarginDp = paddingMargins.second.dp
+                        Modifier
+                            .windowInsetsPadding(WindowInsets.displayCutout)
+                            .padding(
+                                top = topMarginDp,
+                                bottom = if (footerShowing && appliedPlayerReserve == 0.dp) {
+                                    maxOf(footerReserve, bottomMarginDp)
+                                } else {
+                                    bottomMarginDp
+                                },
+                            )
+                    },
+                )
+                .motionEventSpy(onSelectionDragTouch),
+            onUpdate = onFragmentBuilt,
+        )
+    }
+}
+
+@Composable
+private fun ReaderEndpaperOverlay(
+    title: String,
+    author: String?,
+    theme: ReaderTheme,
+    continuation: EndpaperContinuation?,
+    endpaperRtl: Boolean,
+    tapLayout: TapLayout,
+    behindViewer: Modifier,
+    onTurnBack: () -> Unit,
+    onLibrary: () -> Unit,
+    onOpenNext: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize().then(behindViewer)) {
+        Endpaper(
+            title = title,
+            author = author,
+            theme = theme,
+            finished = continuation?.finished,
+            timeSpentMs = continuation?.timeSpentMs,
+            seriesName = continuation?.seriesName,
+            finishedVolume = continuation?.finishedVolume,
+            next = continuation?.next,
+            missingIndex = continuation?.missingIndex,
+            noNextInLibrary = continuation?.noNextInLibrary == true,
+            seriesCompletion = continuation?.seriesCompletion,
+            rtl = endpaperRtl,
+            tapLayout = tapLayout,
+            onTurnBack = onTurnBack,
+            onLibrary = onLibrary,
+            onOpenNext = onOpenNext,
+        )
+    }
+}
+
+@Composable
+private fun ReaderTranslatedCreditOverlay(
+    pageTranslation: PageTranslation<Locator>?,
+    translationsBy: Set<String>,
+    translate: TranslateFeature,
+    readingTheme: ReaderTheme,
+    boxInWindow: Offset,
+    onChromeVisible: () -> Unit,
+    onBadgeRect: (CornerRect) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        verticalAlignment = Alignment.Top,
+        modifier = modifier
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+            .padding(start = 12.dp)
+            .onGloballyPositioned { coords ->
+                val pos = coords.positionInWindow()
+                val left = pos.x - boxInWindow.x
+                val top = pos.y - boxInWindow.y
+                onBadgeRect(
+                    CornerRect(
+                        left = left,
+                        top = top,
+                        right = left + coords.size.width.toFloat(),
+                        bottom = top + coords.size.height.toFloat(),
+                    ),
+                )
+            },
+    ) {
+        pageTranslation?.let { run ->
+            TranslatedPageMark(
+                source = run.translator.source,
+                target = run.translator.target,
+                theme = readingTheme,
+                onClick = onChromeVisible,
+            )
+        }
+        translate.PageCredit(translationsBy, readingTheme, Modifier.padding(top = 10.dp))
+    }
+}
+
+@Composable
+private fun ReaderBottomChromeColumn(
+    modifier: Modifier,
+    showingEnd: Boolean,
+    focusReadingActive: Boolean,
+    listening: Boolean,
+    scrubberShown: Boolean,
+    companionPeek: SourcePeek?,
+    onReturnToAsking: () -> Unit,
+    onRevealCodex: (() -> Unit)?,
+    extensionAtTop: Boolean,
+    chromeVisible: Boolean,
+    extensionPill: @Composable (Modifier) -> Unit,
+    extending: Boolean,
+    jumpBack: ReaderViewModel.JumpBack?,
+    onJumpBack: (ReaderViewModel.JumpBack) -> Unit,
+    onDismissJumpBack: () -> Unit,
+    catchUp: ReaderViewModel.CatchUp?,
+    onCatchUp: (ReaderViewModel.CatchUp) -> Unit,
+    onDismissCatchUp: () -> Unit,
+    pageTranslation: PageTranslation<Locator>?,
+    restoringPageTranslation: Boolean,
+    translationsBy: Set<String>,
+    translate: TranslateFeature,
+    translationResumedCue: Boolean,
+    onStopTranslatingBook: () -> Unit,
+    onChangeTranslation: () -> Unit,
+    player: @Composable (Modifier, Modifier) -> Unit,
+    onPlayerHeightPx: (Int) -> Unit,
+    autoScrollArmed: Boolean,
+    effectiveScrolling: Boolean,
+    autoScrollPaused: Boolean,
+    autoScrollControlsLinger: Boolean,
+    eInk: Boolean,
+    autoScrollSpeed: Float,
+    readingTheme: ReaderTheme,
+    onPlayAutoScroll: () -> Unit,
+    onPauseAutoScroll: () -> Unit,
+    onSlowerAutoScroll: () -> Unit,
+    onFasterAutoScroll: () -> Unit,
+    onStopAutoScroll: () -> Unit,
+    progress: ReaderProgress?,
+    onProgressAction: ReaderProgressActions,
+    onSeekTarget: (Locator) -> Unit,
+    settlePlace: suspend () -> Unit,
+    onGoTo: (GoToOpening) -> Unit,
+) {
+    Column(modifier = modifier) {
+        if (!showingEnd) {
+            companionPeek?.let { peek ->
+                CompanionPeekBar(
+                    theme = readingTheme,
+                    returning = peek.phase == SourcePeek.Phase.RETURNING,
+                    onReturn = onReturnToAsking,
+                    onShow = onRevealCodex,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
+            }
+            if (!extensionAtTop || chromeVisible) {
+                extensionPill(Modifier.align(Alignment.CenterHorizontally))
+            }
+            jumpBack?.takeIf { !extending }?.let { target ->
+                JumpBackPill(
+                    position = target.position,
+                    fromSync = target.fromSync,
+                    excerpt = target.excerpt,
+                    remoteAt = target.remoteAt,
+                    confidence = target.confidence,
+                    resumePosition = target.resumePosition,
+                    theme = readingTheme,
+                    onJumpBack = { onJumpBack(target) },
+                    onDismiss = onDismissJumpBack,
+                )
+            }
+            if (jumpBack == null && !extending) {
+                catchUp?.let { offer ->
+                    CatchUpPill(
+                        position = offer.position,
+                        excerpt = offer.excerpt,
+                        remoteAt = offer.remoteAt,
+                        confidence = offer.confidence,
+                        theme = readingTheme,
+                        onCatchUp = { onCatchUp(offer) },
+                        onDismiss = onDismissCatchUp,
+                    )
+                }
+            }
+            pageTranslation?.let { run ->
+                val state by run.state.collectAsStateWithLifecycle()
+                translate.PageBar(
+                    translator = run.translator,
+                    state = state,
+                    answeredBy = translationsBy,
+                    theme = readingTheme,
+                    controls = chromeVisible || translationResumedCue,
+                    onRetry = run::retry,
+                    onStop = onStopTranslatingBook,
+                    onChange = onChangeTranslation,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
+            } ?: run {
+                if (chromeVisible && restoringPageTranslation) {
+                    translate.PageCredit(
+                        translationsBy,
+                        readingTheme,
+                        Modifier.align(Alignment.CenterHorizontally),
+                    )
+                }
+            }
+        }
+        if (!focusReadingActive && (!showingEnd || listening)) {
+            player(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+                Modifier.onSizeChanged { onPlayerHeightPx(it.height) },
+            )
+        }
+        if (!showingEnd) {
+            ReaderAutoScrollAndScrubber(
+                autoScrollArmed = autoScrollArmed,
+                effectiveScrolling = effectiveScrolling,
+                autoScrollPaused = autoScrollPaused,
+                chromeVisible = chromeVisible,
+                autoScrollControlsLinger = autoScrollControlsLinger,
+                blocked = jumpBack != null || catchUp != null,
+                eInk = eInk,
+                autoScrollSpeed = autoScrollSpeed,
+                readingTheme = readingTheme,
+                onPlay = onPlayAutoScroll,
+                onPause = onPauseAutoScroll,
+                onSlower = onSlowerAutoScroll,
+                onFaster = onFasterAutoScroll,
+                onStop = onStopAutoScroll,
+                scrubberShown = scrubberShown,
+                progress = progress,
+                onProgressAction = onProgressAction,
+                onSeekTarget = onSeekTarget,
+                settlePlace = settlePlace,
+                onGoTo = onGoTo,
+                autoScrollModifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+        }
+        if (!scrubberShown) {
+            Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+        }
+    }
+}
+
+private fun buildSelectionActions(
+    active: ActiveSelection,
+    inSheet: Boolean,
+    smartActions: List<SmartSelectionAction>,
+    context: Context,
+    effectScope: CoroutineScope,
+    publication: Publication,
+    defineWordLanguageNow: () -> String?,
+    onClearDefineWord: () -> Unit,
+    navigatorNowProvider: () -> EpubNavigatorFragment?,
+    pageTranslatedNow: () -> Boolean,
+    pageTranslatedTurnsNow: () -> Int,
+    liveSelection: suspend (ActiveSelection, Boolean) -> ActiveSelection?,
+    retainedDisplayedTextNow: () -> String?,
+    pageTranslationNow: () -> PageTranslation<Locator>?,
+    restoringPageTranslationNow: () -> PageTranslation<Locator>?,
+    selectionNow: () -> ActiveSelection?,
+    tappedSelectionNow: () -> ActiveSelection?,
+    automaticSelectionNow: () -> ActiveSelection?,
+    selectionActionLayout: SelectionActionLayout,
+    reflowableText: Boolean,
+    verticalText: Boolean,
+    dismissSelection: () -> Unit,
+    onBeginExtension: (ActiveSelection) -> Unit,
+    progressFlow: StateFlow<ReaderProgress?>,
+    sectionScreens: SectionScreens?,
+    bookScreens: BookScreenEstimate,
+    dictionary: ReaderViewModel.DictionarySettings,
+    onLookUpSelection: (ActiveSelection, Boolean) -> Unit,
+    processAvailable: Boolean,
+    webSearchAvailable: Boolean,
+    openedBookOrbit: BookOrbitOpenedEpub?,
+    checkBookOrbitContext: suspend (BookOrbitCfiContext) -> Unit,
+    originalBookOrbitDocument: suspend (BookOrbitOpenedEpub, String) -> Document?,
+    isBookOrbitCaptureInFlight: () -> Boolean,
+    setBookOrbitCaptureInFlight: (Boolean) -> Unit,
+    onAnnotationAction: ReaderAnnotationActions,
+    onSetNoteFor: (ActiveSelection) -> Unit,
+    onSetSearchFor: (String) -> Unit,
+    companion: ReaderCompanion?,
+    onSetTranslatePassage: (ActiveSelection) -> Unit,
+    translate: TranslateFeature,
+    translateReady: Boolean,
+    @StringRes translateLabel: Int,
+    onReadAloudFromSelection: ((ActiveSelection) -> Unit)?,
+): SelectionActions {
+    fun actOnShownText(withLanguage: Boolean, block: (String, String?) -> Unit) {
+        val sheetLanguage = defineWordLanguageNow()
+        effectScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val nav = navigatorNowProvider()
+            val translatedAt = pageTranslatedTurnsNow()
+            val live = if (inSheet) active else liveSelection(active, false) ?: return@launch
+            if (navigatorNowProvider() !== nav || translatedAt != pageTranslatedTurnsNow()) return@launch
+            val text = selectionActionText(
+                original = live.text,
+                translated = pageTranslatedNow(),
+                inSheet = inSheet,
+                retainedText = retainedDisplayedTextNow(),
+                readDisplayedText = { nav?.let { TranslatedPages.selectedText(it) } },
+            )
+            val run = pageTranslationNow() ?: restoringPageTranslationNow()
+            val shownLanguage = when {
+                !withLanguage || !pageTranslatedNow() -> null
+                inSheet -> sheetLanguage
+                nav == null || run == null || text == null -> run?.translator?.target
+                selectionShowsTranslation(nav, run, live, text) == false -> run.translator.source
+                else -> run.translator.target
+            }
+            val stillSelected = if (inSheet) {
+                automaticSelectionNow() === active
+            } else {
+                live === selectionNow() || live === tappedSelectionNow()
+            }
+            if (!stillSelected || navigatorNowProvider() !== nav || translatedAt != pageTranslatedTurnsNow()) {
+                return@launch
+            }
+            if (text == null) {
+                Toast.makeText(context, R.string.selection_text_unavailable, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            if (inSheet) onClearDefineWord()
+            block(text, if (withLanguage) selectionSearchLanguage(publication.metadata.languages, shownLanguage) else null)
+        }
+    }
+    fun actOnDisplayedText(block: (String) -> Unit) = actOnShownText(false) { text, _ -> block(text) }
+    fun act(block: (ActiveSelection) -> Unit) {
+        if (inSheet) {
+            onClearDefineWord()
+            block(active)
+        } else {
+            effectScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                liveSelection(active, false)?.let(block)
+            }
+        }
+    }
+    val pageTranslatedAtCall = pageTranslatedNow()
+    return SelectionActions(
+        layout = selectionActionLayout,
+        onExtend = if (!inSheet && active.existing == null && reflowableText && !verticalText && !pageTranslatedAtCall) {
+            { onBeginExtension(active) }
+        } else {
+            null
+        },
+        onWebsite = { entry ->
+            actOnShownText(withLanguage = true) { text, language ->
+                val here = progressFlow.value
+                val shownPage = footerPages(reflowableText, sectionScreens, here, bookScreens)
+                val book = SelectionBookContext(
+                    title = publication.metadata.title,
+                    authors = publication.metadata.authors.map { it.name },
+                    chapter = here?.chapterTitle ?: active.locator.title,
+                    progress = (active.locator.locations.totalProgression?.toFloat() ?: here?.totalProgression)
+                        ?.let { (it * 100).toInt().coerceIn(0, 100) },
+                    page = shownPage?.page,
+                    pages = shownPage?.pages,
+                    isbn = isbnOf(publication.metadata.identifier),
+                )
+                val query = if (entry.action.asksAi) context.askAiPrompt(text, language, book) else text
+                selectionWebsiteIntent(entry, query, language, book)?.let { context.launchSelectionIntent(it) }
+                dismissSelection()
+            }
+        },
+        onSaveVocabulary = if (!inSheet && dictionary.target == DefinitionTarget.EXTERNAL_APP) {
+            { act { live -> onLookUpSelection(live, true) } }
+        } else {
+            null
+        },
+        onCopy = { actOnDisplayedText { text -> context.copySelection(text); dismissSelection() } },
+        onCitation = {
+            actOnDisplayedText { text ->
+                context.copySelection(citationText(text, publication.metadata.title, publication.metadata.authors.map { it.name }))
+                dismissSelection()
+            }
+        },
+        onOpenWith = if (processAvailable) {
+            {
+                actOnDisplayedText { text ->
+                    context.launchSelectionIntent(processTextIntent(text), chooser = true)
+                    dismissSelection()
+                }
+            }
+        } else {
+            null
+        },
+        onWebSearch = if (webSearchAvailable) {
+            {
+                actOnDisplayedText { text ->
+                    context.launchSelectionIntent(webSearchIntent(text))
+                    dismissSelection()
+                }
+            }
+        } else {
+            null
+        },
+        onHighlight = { tint ->
+            act { live ->
+                val nav = navigatorNowProvider()
+                val opened = openedBookOrbit
+                if (nav != null && opened != null && live.existing == null && !inSheet) {
+                    if (isBookOrbitCaptureInFlight()) return@act
+                    setBookOrbitCaptureInFlight(true)
+                    val localId = onAnnotationAction.highlight(live.locator, tint, live.existing?.id)
+                    val madeFrom = live.text
+                    effectScope.launch {
+                        try {
+                            val captured = try {
+                                BookOrbitSelectionCfi.capture(
+                                    nav, opened, checkBookOrbitContext, originalBookOrbitDocument,
+                                )
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
+                                Log.w("bookorbit-annotation", "selection capture failed", error)
+                                null
+                            }
+                            if (captured != null && BookOrbitAnnotationCfi.sameText(captured.text, madeFrom)) {
+                                onAnnotationAction.pushAnnotationToBookOrbit(
+                                    localId, captured.cfi, captured.text, tint.name, null, live.locator.title,
+                                )
+                            } else if (captured != null) {
+                                Log.w("bookorbit-annotation", "capture outran the selection it was for; not pushed")
+                            }
+                        } finally {
+                            setBookOrbitCaptureInFlight(false)
+                        }
+                        if (selectionNow()?.locator?.text?.highlight == madeFrom) dismissSelection()
+                    }
+                    return@act
+                }
+                onAnnotationAction.highlight(live.locator, tint, live.existing?.id)
+                dismissSelection()
+            }
+        },
+        onNote = if (!pageTranslatedAtCall) {
+            {
+                act { live ->
+                    val nav = navigatorNowProvider()
+                    val opened = openedBookOrbit
+                    if (nav != null && opened != null && live.existing == null && !inSheet) {
+                        if (isBookOrbitCaptureInFlight()) return@act
+                        setBookOrbitCaptureInFlight(true)
+                        val madeFrom = live.text
+                        effectScope.launch {
+                            try {
+                                val captured = try {
+                                    BookOrbitSelectionCfi.capture(
+                                        nav, opened, checkBookOrbitContext, originalBookOrbitDocument,
+                                    )
+                                } catch (error: CancellationException) {
+                                    throw error
+                                } catch (error: Exception) {
+                                    Log.w("bookorbit-annotation", "selection capture failed", error)
+                                    null
+                                }
+                                val cfi = captured?.takeIf { BookOrbitAnnotationCfi.sameText(it.text, madeFrom) }?.cfi
+                                onSetNoteFor(live.copy(bookOrbitCfi = cfi))
+                            } finally {
+                                setBookOrbitCaptureInFlight(false)
+                            }
+                            if (selectionNow()?.locator?.text?.highlight == madeFrom) dismissSelection()
+                        }
+                        return@act
+                    }
+                    onSetNoteFor(live)
+                    dismissSelection()
+                }
+            }
+        } else {
+            null
+        },
+        onSearch = {
+            act { live ->
+                onSetSearchFor(live.text)
+                dismissSelection()
+            }
+        },
+        onCompanion = companion?.let { lookups ->
+            {
+                act { live ->
+                    val nav = navigatorNowProvider().takeIf { tappedSelectionNow() == null }
+                    val translated = pageTranslatedNow()
+                    val opened = openedBookOrbit
+                    effectScope.launch {
+                        val block = nav?.let { SelectionBlock.selector(it, live.locator.href.toString()) }
+                        val cfi = if (nav != null && opened != null && live.existing == null &&
+                            !inSheet && !translated
+                        ) {
+                            try {
+                                BookOrbitSelectionCfi.capture(
+                                    nav, opened, checkBookOrbitContext, originalBookOrbitDocument,
+                                )
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
+                                Log.w("bookorbit-annotation", "selection capture failed", error)
+                                null
+                            }
+                        } else {
+                            null
+                        }
+                        if (nav != null && navigatorNowProvider() !== nav) return@launch
+                        if (live !== tappedSelectionNow() && live !== selectionNow() && live !== automaticSelectionNow()) {
+                            return@launch
+                        }
+                        if (pageTranslatedNow() != translated) return@launch
+                        lookups.open(
+                            live.text,
+                            SelectionBlock.place(live.locator, block),
+                            translated,
+                            NoteTarget(
+                                live.locator,
+                                live.existing?.id,
+                                cfi?.takeIf { BookOrbitAnnotationCfi.sameText(it.text, live.text) }?.cfi,
+                            ),
+                        )
+                        dismissSelection()
+                    }
+                }
+            }
+        },
+        onLookUp = { act { onLookUpSelection(it, false) } },
+        onShare = {
+            act { live ->
+                context.shareText(live.text, publication.metadata.title)
+                dismissSelection()
+            }
+        },
+        onDelete = active.existing?.let { existing ->
+            {
+                onAnnotationAction.remove(existing)
+                dismissSelection()
+            }
+        },
+        onTranslate = if (translate.isAvailable && translateReady && !pageTranslatedAtCall) {
+            {
+                act { live ->
+                    (context.applicationContext as com.chmouel.liseur.LiseurApplication).container.usageReporting
+                        .capture(com.chmouel.liseur.insights.UsageEvent.TRANSLATION_REQUESTED)
+                    onSetTranslatePassage(live)
+                    dismissSelection()
+                }
+            }
+        } else {
+            null
+        },
+        translateLabel = translateLabel,
+        onReadAloud = onReadAloudFromSelection?.let { handler -> { act(handler) } },
+        annotate = !pageTranslatedAtCall,
+        smartActions = smartActions.map { action ->
+            action.copy(
+                onInvoke = {
+                    effectScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        val live = liveSelection(active, true) ?: return@launch
+                        if (live.text.trim() == action.text) action.onInvoke()
+                    }
+                },
+            )
+        },
+    )
 }
