@@ -17,6 +17,7 @@ import com.chmouel.liseur.vocabulary.VocabularyLookup
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.chmouel.liseur.vocabulary.VocabularyLookupAction
 import com.chmouel.liseur.vocabulary.VocabularyOccurrence
+import com.chmouel.liseur.vocabulary.VocabularyRepository
 import com.chmouel.liseur.vocabulary.vocabularyLanguage
 import com.chmouel.liseur.vocabulary.vocabularyLocationKey
 import com.chmouel.liseur.vocabulary.vocabularySentence
@@ -301,6 +302,7 @@ import com.chmouel.liseur.reader.chrome.resolveScreenBrightness
 import com.chmouel.liseur.reader.chrome.FootnoteCard
 import com.chmouel.liseur.reader.chrome.ReaderFoldPosture
 import com.chmouel.liseur.reader.chrome.ReaderAdaptivePane
+import com.chmouel.liseur.reader.chrome.ReaderSidePaneMetrics
 import com.chmouel.liseur.reader.chrome.effectiveFor
 import com.chmouel.liseur.reader.chrome.resolveReaderSidePane
 import com.chmouel.liseur.reader.chrome.GestureClaim
@@ -346,6 +348,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import java.io.IOException
 import java.util.Collections
@@ -4429,7 +4432,7 @@ internal fun ReaderScreen(
             },
             runShortcutJump = onProgressAction.runShortcutJump,
             navigateTarget = { target ->
-                val liveNav = navigatorNow ?: return@runShortcutJump null
+                val liveNav = navigatorNow ?: return@navigateTarget null
                 showingEnd = false
                 onLeftEndpaper()
                 chromeVisible = false
@@ -8552,7 +8555,7 @@ private fun ReaderTocOverlay(
     annotations: List<BookAnnotation>,
     vocabulary: VocabularyRepository,
     book: VocabularyBook,
-    sidePane: ReaderSidePane,
+    sidePane: ReaderSidePaneMetrics,
     initialTab: ContentsTab,
     pinnedBookmarkId: String?,
     effectiveReferenceBookmarkId: String?,
@@ -8590,5 +8593,4 @@ private fun ReaderTocOverlay(
             )
         },
     )
-}
 }
