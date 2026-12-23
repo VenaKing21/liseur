@@ -461,7 +461,8 @@ class ReaderActivity : FragmentActivity() {
                                         },
                                         onFollow = { link, origin ->
                                             navigator?.let { nav ->
-                                                val dest = s.publication.locatorFromLink(link)?.destination()
+                                                val destLocator = s.publication.locatorFromLink(link)
+                                                val dest = destLocator?.destination()
                                                 followLink(
                                                     link = link,
                                                     from = origin.place,
@@ -476,8 +477,8 @@ class ReaderActivity : FragmentActivity() {
                                                         } else {
                                                             null
                                                         }
-                                                        if (jumpOrigin != null && dest != null) {
-                                                            viewModel.recordNavigationJump(jumpOrigin, dest)
+                                                        if (jumpOrigin != null && destLocator != null) {
+                                                            viewModel.recordNavigationJump(jumpOrigin, destLocator)
                                                         }
                                                         viewModel.onJump(from, fallback)
                                                     },

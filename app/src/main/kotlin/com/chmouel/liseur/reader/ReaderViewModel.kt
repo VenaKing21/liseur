@@ -55,8 +55,6 @@ import com.chmouel.liseur.data.db.BookScreenDao
 import com.chmouel.liseur.data.db.BookNavigationState
 import com.chmouel.liseur.data.db.BookNavigationStateDao
 import com.chmouel.liseur.data.db.BookReadingMode
-import com.chmouel.liseur.data.db.BookNavigationState
-import com.chmouel.liseur.data.db.BookNavigationStateDao
 import com.chmouel.liseur.data.db.BookReadingModeDao
 import com.chmouel.liseur.data.db.scrollsWith
 import com.chmouel.liseur.data.db.keepsScreenOnWith

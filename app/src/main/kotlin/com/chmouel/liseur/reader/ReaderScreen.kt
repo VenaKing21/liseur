@@ -4112,96 +4112,42 @@ internal fun ReaderScreen(
         onDispose { lifecycle.removeObserver(observer) }
     }
 
+    val extendingNow by rememberUpdatedState(extending != null)
+    fun shortcutsActiveNow(): Boolean = CornerGestureArbiter.isShortcutEnvironmentActive(
+        showingEnd = showingEndNow,
+        chromeVisible = chromeVisibleNow,
+        focusReadingActive = focusReadingActiveNow,
+        viewedImageOpen = viewedImageNow != null || openingImageNow,
+        noteShowing = noteShowing,
+        extendingSelection = extendingNow,
+        blockedByDialog = blockedByDialogNow,
+    )
+    var executeCornerActionHook by remember { mutableStateOf<(CornerShortcutAction) -> Unit>({}) }
+    val viewConfigForTaps = LocalViewConfiguration.current
+    val cornerTapDispatcher = remember(effectScope) {
+        CornerTapDispatcher(
+            scope = effectScope,
+            doubleTapTimeoutMillis = { viewConfigForTaps.doubleTapTimeoutMillis },
+            isActive = { shortcutsActiveNow() && !isPinching() },
+            onShortcutAction = { _, act -> executeCornerActionHook(act) },
+            onFallbackTap = {},
+        )
+    }
+    LaunchedEffect(chromeVisible, showingEnd, focusReadingActive, blockedByDialog, extending != null) {
+        if (chromeVisible || showingEnd || focusReadingActive) {
+            shortcutNote = null
+        }
+        if (!shortcutsActiveNow()) {
+            cornerTapDispatcher.cancelPending()
+        }
+    }
+
     DisposableEffect(navigator) {
         val nav = navigator
         pageTurner.navigator = nav
         pageTurner.window = (view.context as? Activity)?.window
         pageTurner.publication = publication
         onPageTurnerChanged(if (nav != null) pageTurner else null)
-        val extendingNow by rememberUpdatedState(extending != null)
-        fun shortcutsActiveNow(): Boolean = CornerGestureArbiter.isShortcutEnvironmentActive(
-            showingEnd = showingEndNow,
-            chromeVisible = chromeVisibleNow,
-            focusReadingActive = focusReadingActiveNow,
-            viewedImageOpen = viewedImageNow != null || openingImageNow,
-            noteShowing = noteShowing,
-            extendingSelection = extendingNow,
-            blockedByDialog = blockedByDialogNow,
-        )
-        fun executeCornerShortcut(action: CornerShortcutAction) {
-            if (!shortcutsActiveNow()) return
-            when (action) {
-                CornerShortcutAction.NONE -> Unit
-                CornerShortcutAction.OPEN_BOOKMARKS -> {
-                    view.performReaderHaptic(ReaderHaptic.CONFIRM)
-                    tocInitialTab = ContentsTab.BOOKMARKS
-                    showToc = true
-                }
-                CornerShortcutAction.OPEN_CONTENTS -> {
-                    view.performReaderHaptic(ReaderHaptic.CONFIRM)
-                    tocInitialTab = ContentsTab.CONTENTS
-                    showToc = true
-                }
-                CornerShortcutAction.TOGGLE_BOOKMARK -> {
-                    if (pageTranslated) {
-                        showShortcutNote(R.string.corner_shortcut_bookmark_unavailable)
-                    } else {
-                        val wasBookmarked = bookmarked
-                        toggleBookmarkHere()
-                        showShortcutNote(
-                            if (wasBookmarked) {
-                                R.string.corner_shortcut_bookmark_removed
-                            } else {
-                                R.string.corner_shortcut_bookmark_added
-                            },
-                        )
-                    }
-                }
-                CornerShortcutAction.GO_TO_REFERENCE_BOOKMARK,
-                CornerShortcutAction.PING_PONG_JUMP_BACK,
-                CornerShortcutAction.HISTORY_BACK,
-                -> {
-                    effectScope.launch {
-                        val targetNav = navigatorNow ?: return@launch
-                        val current = targetNav.currentLocator.value
-                        val freshHere =
-                            (if (effectiveScrollingNow) scrolledPlace(targetNav) else capture(targetNav, current))
-                                ?: targetNav.currentLocator.value
-                        val outcome = onProgressAction.runShortcutJump(action, freshHere) { target ->
-                            val liveNav = navigatorNow ?: return@runShortcutJump null
-                            showingEnd = false
-                            onLeftEndpaper()
-                            chromeVisible = false
-                            followDetached = true
-                            navigate(liveNav, target, NavigatorPositionEvent.LOCAL_JUMP)
-                        }
-                        when (outcome) {
-                            is ReaderViewModel.ShortcutOutcome.Note -> showShortcutNote(outcome.messageRes)
-                            is ReaderViewModel.ShortcutOutcome.Navigated -> view.performReaderHaptic(ReaderHaptic.CONFIRM)
-                            ReaderViewModel.ShortcutOutcome.NoOp -> Unit
-                        }
-                    }
-                }
-            }
-        }
-        val viewConfigForTaps = LocalViewConfiguration.current
-        val cornerTapDispatcher = remember(effectScope) {
-            CornerTapDispatcher(
-                scope = effectScope,
-                doubleTapTimeoutMillis = { viewConfigForTaps.doubleTapTimeoutMillis },
-                isActive = { shortcutsActiveNow() && !isPinching() },
-                onShortcutAction = { _, act -> executeCornerShortcut(act) },
-                onFallbackTap = {},
-            )
-        }
-        LaunchedEffect(chromeVisible, showingEnd, focusReadingActive, blockedByDialog, extending != null) {
-            if (chromeVisible || showingEnd || focusReadingActive) {
-                shortcutNote = null
-            }
-            if (!shortcutsActiveNow()) {
-                cornerTapDispatcher.cancelPending()
-            }
-        }
         val listeners = nav?.let {
             val zones = ReaderTapZones(
                 navigator = it,
@@ -4460,6 +4406,64 @@ internal fun ReaderScreen(
             onAnnotationAction.toggleBookmark(bookmarkCfi, place)
         }
     }
+
+    fun executeCornerShortcut(action: CornerShortcutAction) {
+        if (!shortcutsActiveNow()) return
+        when (action) {
+            CornerShortcutAction.NONE -> Unit
+            CornerShortcutAction.OPEN_BOOKMARKS -> {
+                view.performReaderHaptic(ReaderHaptic.CONFIRM)
+                tocInitialTab = ContentsTab.BOOKMARKS
+                showToc = true
+            }
+            CornerShortcutAction.OPEN_CONTENTS -> {
+                view.performReaderHaptic(ReaderHaptic.CONFIRM)
+                tocInitialTab = ContentsTab.CONTENTS
+                showToc = true
+            }
+            CornerShortcutAction.TOGGLE_BOOKMARK -> {
+                if (pageTranslated) {
+                    showShortcutNote(R.string.corner_shortcut_bookmark_unavailable)
+                } else {
+                    val wasBookmarked = bookmarked
+                    toggleBookmarkHere()
+                    showShortcutNote(
+                        if (wasBookmarked) {
+                            R.string.corner_shortcut_bookmark_removed
+                        } else {
+                            R.string.corner_shortcut_bookmark_added
+                        },
+                    )
+                }
+            }
+            CornerShortcutAction.GO_TO_REFERENCE_BOOKMARK,
+            CornerShortcutAction.PING_PONG_JUMP_BACK,
+            CornerShortcutAction.HISTORY_BACK,
+            -> {
+                effectScope.launch {
+                    val targetNav = navigatorNow ?: return@launch
+                    val current = targetNav.currentLocator.value
+                    val freshHere =
+                        (if (effectiveScrollingNow) scrolledPlace(targetNav) else capture(targetNav, current))
+                            ?: targetNav.currentLocator.value
+                    val outcome = onProgressAction.runShortcutJump(action, freshHere) { target ->
+                        val liveNav = navigatorNow ?: return@runShortcutJump null
+                        showingEnd = false
+                        onLeftEndpaper()
+                        chromeVisible = false
+                        followDetached = true
+                        navigate(liveNav, target, NavigatorPositionEvent.LOCAL_JUMP)
+                    }
+                    when (outcome) {
+                        is ReaderViewModel.ShortcutOutcome.Note -> showShortcutNote(outcome.messageRes)
+                        is ReaderViewModel.ShortcutOutcome.Navigated -> view.performReaderHaptic(ReaderHaptic.CONFIRM)
+                        ReaderViewModel.ShortcutOutcome.NoOp -> Unit
+                    }
+                }
+            }
+        }
+    }
+    executeCornerActionHook = ::executeCornerShortcut
 
     /*
      * The image lookup, which the pinch and the long press both wait on.
@@ -5904,10 +5908,10 @@ internal fun ReaderScreen(
                                     returnFrom,
                                     note.mayFallbackToPublishedPlace,
                                 )
-                                val noteDestination = publication.locatorFromLink(note.link)?.destination()
+                                val noteDestination = publication.locatorFromLink(note.link)
                                 val noteToken = moves.issue(
                                     from = from,
-                                    to = noteDestination,
+                                    to = noteDestination?.destination(),
                                     nowMs = SystemClock.elapsedRealtime(),
                                 )
                                 if (!nav.goIfShown(note.link)) {
