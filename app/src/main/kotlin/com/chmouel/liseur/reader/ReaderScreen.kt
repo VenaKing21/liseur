@@ -1001,9 +1001,6 @@ internal fun ReaderScreen(
         pendingPositionEventAt = SystemClock.elapsedRealtime()
     }
 
-    fun scrollOffset(nav: EpubNavigatorFragment, web: WebView?): Int? =
-        web?.let { if (nav.settings.value.verticalText) it.scrollX else it.scrollY }
-
     // A move to the place already on screen is never reported, so its
     // marker can outlive it: past the time a move gets to land, the
     // page scrolling is the reader again.
@@ -3373,101 +3370,32 @@ internal fun ReaderScreen(
         noteFor = ActiveSelection(locator, rect = null, existing = annotation)
     }
 
-    DisposableEffect(navigator) {
-        val nav = navigator
-        val listener = object : DecorableNavigator.Listener {
-            override fun onDecorationActivated(event: DecorableNavigator.OnActivatedEvent): Boolean {
-                // Readium calls this from its JavaScript bridge thread.
-                linkClicks.markConsumed()
-                effectScope.launch {
-                    if (nav == null || navigatorNow !== nav || isPinching()) return@launch
-                    val annotation = annotationsNow.firstOrNull { it.id == event.decoration.id }
-                        ?: return@launch
-                    val locator = annotation.locator() ?: return@launch
-                    // Decoration bounds belong to the inset publication
-                    // view; the popup is placed in the reader's root.
-                    val origin = IntArray(2)
-                    val root = nav.publicationViewOrNull ?: return@launch
-                    root.getLocationInWindow(origin)
-                    val rect = event.rect?.let {
-                        RectF(it).apply {
-                            offset(origin[0] - boxInWindow.x, origin[1] - boxInWindow.y)
-                        }
-                    }
-                    onSelectionDismissed()
-                    nav.clearSelection()
-                    selection = null
-                    extending = null
-                    extensionEnd = null
-                    tappedSelection = ActiveSelection(locator, rect, annotation)
-                    tappedAt = SystemClock.elapsedRealtime()
-                    chromeVisible = false
-                }
-                return true
-            }
-        }
-        nav?.addDecorationListener(DECORATION_GROUP, listener)
-        // A tap on the sentence being read raises the chrome, and with it
-        // the player, rather than turning the page under the voice.
-        val spokenListener = object : DecorableNavigator.Listener {
-            override fun onDecorationActivated(event: DecorableNavigator.OnActivatedEvent): Boolean {
-                // Same thread, same click dispatch, as the annotations
-                // listener above; marking here is what keeps one tap from
-                // both raising the chrome and following a link.
-                linkClicks.markConsumed()
-                effectScope.launch {
-                    if (nav == null || navigatorNow !== nav || isPinching()) return@launch
-                    chromeVisible = !chromeVisible
-                }
-                return true
-            }
-        }
-        nav?.addDecorationListener(READ_ALOUD_DECORATION_GROUP, spokenListener)
-        onDispose {
-            nav?.removeDecorationListener(listener)
-            nav?.removeDecorationListener(spokenListener)
-        }
-    }
-
-    // The live place a tapped link started from, captured here because
-    // the machinery is this screen's: scrolledPlace and captureExactly,
-    // never the navigator's published position, which is debounced and
-    // names where the reader was a moment ago. Without an exact place a
-    // same-document link can still be followed, but cannot offer a way
-    // back to an unverified position. Stale requests are still dropped.
-    DisposableEffect(linkTaps) {
-        linkTaps.captureOrigin = linkCapture@{ request, generation, resourceHref ->
-            val nav = navigatorNow ?: return@linkCapture null
-            val native = nav.currentLocator.value
-            val guarding = resourceHref ?: native.href.toString()
-            // The emitting resource must still be the one the navigator
-            // is showing — the gate before the tap was best-effort, and
-            // this is the same question asked again after the capture's
-            // suspension.
-            if (resourceHref != null && native.href.toString() != resourceHref) {
-                return@linkCapture null
-            }
-            val place = if (effectiveScrollingNow) {
-                scrolledPlace(nav)
-            } else {
-                captureExactly(nav, native)
-            }
-            currentCoroutineContext().ensureActive()
-            if (navigatorNow !== nav || nav.currentLocator.value.href.toString() != guarding) {
-                return@linkCapture null
-            }
-            if (request != linkTaps.latestRequest() || !moves.unchangedSince(generation)) {
-                return@linkCapture null
-            }
-            LinkTaps.Origin(place) {
-                navigatorNow === nav &&
-                    nav.currentLocator.value.href.toString() == guarding &&
-                    request == linkTaps.latestRequest() &&
-                    moves.unchangedSince(generation)
-            }
-        }
-        onDispose { linkTaps.captureOrigin = null }
-    }
+    ReaderDecorationAndLinkTapEffects(
+        navigator = navigator,
+        navigatorNowProvider = { navigatorNow },
+        linkClicks = linkClicks,
+        linkTaps = linkTaps,
+        effectScope = effectScope,
+        isPinching = isPinching,
+        annotationsNowProvider = { annotationsNow },
+        boxInWindowNow = { boxInWindow },
+        onSelectionDismissed = onSelectionDismissed,
+        onClearTappedDecorationSelection = {
+            selection = null
+            extending = null
+            extensionEnd = null
+        },
+        onSetTappedSelection = { selectionValue, atMs ->
+            tappedSelection = selectionValue
+            tappedAt = atMs
+            chromeVisible = false
+        },
+        onToggleChrome = { chromeVisible = !chromeVisible },
+        effectiveScrollingNow = { effectiveScrollingNow },
+        scrolledPlace = { nav -> scrolledPlace(nav) },
+        captureExactly = { nav, locator -> captureExactly(nav, locator) },
+        moves = moves,
+    )
 
     // Tracked rather than read: the setting arrives with the book, and
     // asking a nullable navigator for it from the composition would make
@@ -9006,5 +8934,106 @@ private fun ReaderManualScrollWatcherEffect(
                 delay(SCROLL_PLACE_POLL_MS)
             }
         }
+    }
+}
+
+private fun scrollOffset(nav: EpubNavigatorFragment, web: WebView?): Int? =
+    web?.let { if (nav.settings.value.verticalText) it.scrollX else it.scrollY }
+
+@Composable
+private fun ReaderDecorationAndLinkTapEffects(
+    navigator: EpubNavigatorFragment?,
+    navigatorNowProvider: () -> EpubNavigatorFragment?,
+    linkClicks: SameDocumentClicks,
+    linkTaps: LinkTaps,
+    effectScope: CoroutineScope,
+    isPinching: () -> Boolean,
+    annotationsNowProvider: () -> List<BookAnnotation>,
+    boxInWindowNow: () -> Offset,
+    onSelectionDismissed: () -> Unit,
+    onClearTappedDecorationSelection: () -> Unit,
+    onSetTappedSelection: (ActiveSelection, Long) -> Unit,
+    onToggleChrome: () -> Unit,
+    effectiveScrollingNow: () -> Boolean,
+    scrolledPlace: suspend (EpubNavigatorFragment) -> Locator?,
+    captureExactly: suspend (EpubNavigatorFragment, Locator) -> Locator?,
+    moves: IssuedMoves,
+) {
+    DisposableEffect(navigator) {
+        val nav = navigator
+        val listener = object : DecorableNavigator.Listener {
+            override fun onDecorationActivated(event: DecorableNavigator.OnActivatedEvent): Boolean {
+                linkClicks.markConsumed()
+                effectScope.launch {
+                    if (nav == null || navigatorNowProvider() !== nav || isPinching()) return@launch
+                    val annotation = annotationsNowProvider().firstOrNull { it.id == event.decoration.id }
+                        ?: return@launch
+                    val locator = annotation.locator() ?: return@launch
+                    val origin = IntArray(2)
+                    val root = nav.publicationViewOrNull ?: return@launch
+                    root.getLocationInWindow(origin)
+                    val boxOrigin = boxInWindowNow()
+                    val rect = event.rect?.let {
+                        RectF(it).apply {
+                            offset(origin[0] - boxOrigin.x, origin[1] - boxOrigin.y)
+                        }
+                    }
+                    onSelectionDismissed()
+                    nav.clearSelection()
+                    onClearTappedDecorationSelection()
+                    onSetTappedSelection(
+                        ActiveSelection(locator, rect, annotation),
+                        SystemClock.elapsedRealtime(),
+                    )
+                }
+                return true
+            }
+        }
+        nav?.addDecorationListener(DECORATION_GROUP, listener)
+        val spokenListener = object : DecorableNavigator.Listener {
+            override fun onDecorationActivated(event: DecorableNavigator.OnActivatedEvent): Boolean {
+                linkClicks.markConsumed()
+                effectScope.launch {
+                    if (nav == null || navigatorNowProvider() !== nav || isPinching()) return@launch
+                    onToggleChrome()
+                }
+                return true
+            }
+        }
+        nav?.addDecorationListener(READ_ALOUD_DECORATION_GROUP, spokenListener)
+        onDispose {
+            nav?.removeDecorationListener(listener)
+            nav?.removeDecorationListener(spokenListener)
+        }
+    }
+
+    DisposableEffect(linkTaps) {
+        linkTaps.captureOrigin = linkCapture@{ request, generation, resourceHref ->
+            val nav = navigatorNowProvider() ?: return@linkCapture null
+            val native = nav.currentLocator.value
+            val guarding = resourceHref ?: native.href.toString()
+            if (resourceHref != null && native.href.toString() != resourceHref) {
+                return@linkCapture null
+            }
+            val place = if (effectiveScrollingNow()) {
+                scrolledPlace(nav)
+            } else {
+                captureExactly(nav, native)
+            }
+            currentCoroutineContext().ensureActive()
+            if (navigatorNowProvider() !== nav || nav.currentLocator.value.href.toString() != guarding) {
+                return@linkCapture null
+            }
+            if (request != linkTaps.latestRequest() || !moves.unchangedSince(generation)) {
+                return@linkCapture null
+            }
+            LinkTaps.Origin(place) {
+                navigatorNowProvider() === nav &&
+                    nav.currentLocator.value.href.toString() == guarding &&
+                    request == linkTaps.latestRequest() &&
+                    moves.unchangedSince(generation)
+            }
+        }
+        onDispose { linkTaps.captureOrigin = null }
     }
 }
